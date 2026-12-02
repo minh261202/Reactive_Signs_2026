@@ -139,9 +139,8 @@
     <div id="side">
       <h1>Infinity room 3 × 3 m</h1>
       <p class="small">
-        Interior 300 × 300 cm, four screens 100 × 250 cm almost flush with the
-        mirror walls (2 cm gap), two openings over one corner. Mirror floor; the
-        ceiling mirror hangs 40 cm above the walls.
+        Interior 300 × 300 cm, four screens 100 × 250 cm, two openings over one
+        corner. Mirror floor; the ceiling mirror hangs 40 cm above the walls.
       </p>
       <h2>View</h2>
       <button data-v="person">Person's view</button
@@ -171,24 +170,9 @@
         <select></select>
       </div>
       <p class="small">
-        Each screen shows one of the team posters, running live. Screen
-        size: <span id="screen-dimensions"></span>.
+        Each screen shows one of the team posters, running live. Screen size:
+        <span id="screen-dimensions"></span>.
       </p>
-      <label class="row"
-        ><input type="checkbox" id="fit" checked />Show posters whole instead of
-        cropping</label
-      >
-      <label class="row"
-        >Speed
-        <input
-          type="range"
-          id="sp"
-          min="0"
-          max="200"
-          step="5"
-          value="100"
-        /><span id="spo">100 %</span></label
-      >
       <h2>Mirror</h2>
       <label class="row"
         >Reflections
@@ -212,16 +196,8 @@
         ><input type="checkbox" id="fc" checked />Mirror floor and
         ceiling</label
       >
-      <label class="row"
-        ><input type="checkbox" id="gs" checked />Everything black &
-        white</label
-      >
       <h2>Export</h2>
       <button id="shot">Save image (PNG)</button>
-      <p class="small">
-        Drag = look around, scroll = zoom, right mouse button = pan. Needs the
-        internet to load three.js.
-      </p>
     </div>
     <div id="view"></div>
     <nav class="viewSwitch">
@@ -233,7 +209,8 @@
       import * as THREE from "three";
       import { OrbitControls } from "three/addons/controls/OrbitControls.js";
       const { width: CW, height: CH } = window.posterDimensions;
-      document.getElementById("screen-dimensions").textContent = `${CW} × ${CH} px`;
+      document.getElementById("screen-dimensions").textContent =
+        `${CW} × ${CH} px`;
       const view = document.getElementById("view");
       const renderer = new THREE.WebGLRenderer({
         antialias: false,
@@ -252,7 +229,6 @@
         nb: { value: 60 },
         fc: { value: 1 },
         rf: { value: 0.9 },
-        gs: { value: 1 },
         eye: { value: 0 },
         // Room geometry as uniform arrays: walls, screens, ceiling mirror, floor.
         wA: {
@@ -315,7 +291,7 @@
       };
       const fs = `
 precision highp float;
-uniform vec3 cp;uniform mat4 ivp;uniform float nb,fc,rf,gs,eye;
+uniform vec3 cp;uniform mat4 ivp;uniform float nb,fc,rf,eye;
 uniform sampler2D tx0,tx1,tx2,tx3;uniform vec2 sc[4];
 uniform vec4 wA[8];uniform vec2 wB[8];uniform float nw;
 uniform vec4 sA[4];uniform vec4 sB[4];uniform float ns;
@@ -392,7 +368,6 @@ void main(){
   float l=0.3+0.42*max(dot(n,normalize(vec3(0.4,0.8,0.3))),0.)+0.25*max(dot(n,normalize(-p*vec3(1.,0.,1.)+vec3(0.,0.2,0.))),0.);
   col+=thr*base*l;break;
  }
- if(gs>0.5)col=vec3(dot(col,vec3(0.299,0.587,0.114)));
  col+=cout;
  gl_FragColor=vec4(pow(col,vec3(1./2.2)),1.);
 }`;
@@ -910,7 +885,7 @@ void main(){
         if (!m) return;
         const as = CW / CH,
           at = m.w / m.h,
-          cover = !document.getElementById("fit").checked;
+          cover = false;
         let sx = 1,
           sy = 1;
         if (cover) {
@@ -956,8 +931,6 @@ void main(){
         }
       });
       [0, 1, 2, 3].forEach(apply);
-      document.getElementById("fit").onchange = () =>
-        [0, 1, 2, 3].forEach(updateScale);
 
       const views = {
         person: [
@@ -1009,15 +982,9 @@ void main(){
         U.rf.value = e.value / 100;
         document.getElementById("rfo").textContent = e.value + " %";
       });
-      let speed = 1;
-      bind("sp", (e) => {
-        speed = e.value / 100;
-        document.getElementById("spo").textContent = e.value + " %";
-      });
+      const speed = 1;
       document.getElementById("fc").onchange = (e) =>
         (U.fc.value = e.target.checked ? 1 : 0);
-      document.getElementById("gs").onchange = (e) =>
-        (U.gs.value = e.target.checked ? 1 : 0);
       document.getElementById("shot").onclick = () => {
         const a = document.createElement("a");
         a.download = "infinity-room.png";

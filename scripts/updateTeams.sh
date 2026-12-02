@@ -61,13 +61,21 @@ update_team() {
     return
   fi
 
-  # Pull ONLY this team's folder from their branch into the working tree.
-  if ! git checkout "$name/$BRANCH" -- "$path"; then
+  # Skip a fork that no longer has the poster, so a deleted or renamed folder
+  # cannot wipe the poster here.
+  if ! git cat-file -e "$name/$BRANCH:$path/index.html" 2>/dev/null; then
+    echo "  $path/index.html is missing in the fork, skipping."
+    return
+  fi
+
+  # Make ONLY this team's folder match their branch exactly and stage the
+  # result. Unlike 'git checkout <branch> -- <path>', this also removes files
+  # the team deleted. Needs Git 2.23 or newer.
+  if ! git restore --source="$name/$BRANCH" --staged --worktree -- "$path"; then
     echo "  Could not update $path, skipping."
     return
   fi
 
-  git add "$path"
   echo "  Updated $path"
 }
 
