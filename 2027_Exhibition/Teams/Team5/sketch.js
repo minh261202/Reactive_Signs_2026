@@ -1,5 +1,5 @@
 // Reactive Signs 2026 — write your poster here.
-//
+// Nadja Kovacs/ Tamara Bader/ Emma Zhang
 // Available from the poster library:
 //   poster.position.x / .y   tracked position (mouse fallback), in pixels
 //   poster.posNormal.x / .y  same, normalised 0..1

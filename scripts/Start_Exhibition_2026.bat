@@ -57,7 +57,7 @@ CMD /C npx kill-port --port %PORT%
 TIMEOUT /t 2
 
 echo starting http-server in background on port %PORT%
-start /min "" cmd /d /c "cd /d ""%REPO_ROOT%\2026_Exhibition"" && npx http-server -p %PORT% -c-1"
+start /min "" cmd /d /c "cd /d ""%REPO_ROOT%\2027_Exhibition"" && npx http-server -p %PORT% -c-1"
 
 TIMEOUT /t 5
 
