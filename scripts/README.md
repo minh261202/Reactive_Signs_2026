@@ -64,3 +64,14 @@ scripts/updateTeams.sh --no-push    # update + stage only (review before committ
 
 After it runs, the exhibition computer can pull the latest with
 `updateFromRemote.ps1`.
+
+## Automatic sync (GitHub Action)
+
+`.github/workflows/sync-teams.yml` runs `updateTeams.sh` on GitHub every 15
+minutes, so the posters are gathered without anyone running the script by hand.
+It uses the same `TEAMS` list, so fill in the fork URLs first.
+
+To run it right away, open the repository's **Actions** tab → **Sync Team
+Posters** → **Run workflow** (optionally with one team folder, e.g. `Team1`).
+
+The action only runs in this central repository, not in the team forks.

@@ -35,8 +35,44 @@ var viewerSpeed = 0;
 // ORIGINAL POSTER FRAMEWORK
 // ==========================================
 
-function setup() {
+// ---------- Einstellungen zum Herumspielen ----------
+const NUM = 650;             // Anzahl Striche («multitudes»)
+const STROKE_SIZE = 0.36;    // Länge eines langen Strichs (Anteil der Breite)
+const CORE_SIZE = 0.13;      // Grösse vom dichten Kern
+const SMOOTHING = 0.05;      // wie träge alles der Person folgt
+const IDLE_DELAY = 8000;     // ms ohne Bewegung → «niemand da»
+const BRIGHTNESS = 170;      // Deckkraft eines Strichs (0–255)
+
+// Strich-Atlas: 4 Spalten, jede Zelle 256 × 48 px, Strich-Anfang links
+const ATLAS_COLS = 4, CELL_W = 256, CELL_H = 48, STROKE_COUNT = 73;
+
+// Drei Formen (links / Mitte / rechts). Jede Form besteht aus «Bursts»:
+//   x, y = Position (0..1)   r = Grösse
+//   tail = Richtung, in die die Fäden fliessen (Grad, 90 = nach unten)
+//   flow = wie stark sie dorthin fliessen (0 = rundherum)
+const FORMS = [
+  [{ x: 0.5, y: 0.22, r: 0.9, tail: 95, flow: 0.9 }],                 // links: Komet, Fäden fallen nach unten
+  [{ x: 0.5, y: 0.45, r: 1.35, tail: 0, flow: 0 }],                   // Mitte: ein grosser, runder Burst
+  [{ x: 0.38, y: 0.28, r: 1.0, tail: 60, flow: 0.35 },                // rechts: zwei Bursts wie in der Skizze
+  { x: 0.8, y: 0.82, r: 0.75, tail: 240, flow: 0.35 }],
+];
+const ANCHORS = [1 / 6, 1 / 2, 5 / 6]; // wo im Raum welche Form «wohnt»
+
+let atlas;
+let particles = [];
+let person = { x: 0.5, near: 0 };
+let weights = [0, 1, 0];
+let showDebug = false;
+let lastMove = -IDLE_DELAY;  // Start: niemand da
+let prevX = 0, prevY = 0;
+
+// p5.js 2.0: Bilder werden mit async/await in setup() geladen (preload gibt es nicht mehr)
+async function setup() {
   createPosterCanvas();
+  prevX = poster.position.x;
+  prevY = poster.position.y;
+  atlas = await loadImage('strokes.png');
+  for (let i = 0; i < NUM; i++) particles.push(new Strand(i));
 }
 
 function draw() {
@@ -561,4 +597,13 @@ function drawNode(node) {
   fill(255);
 
   circle(x, y, diameter);
+}
+
+function keyPressed() {
+  if (key === 'd') showDebug = !showDebug;
+  if (key === 's') saveCanvas('multitudes', 'png');
+}
+
+function windowResized() {
+  resizeCanvas(...posterCanvasSize());
 }
