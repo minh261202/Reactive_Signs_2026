@@ -109,7 +109,10 @@ function setup() {
 
   bpLastTime = millis();
 
+  noSmooth();
+  pixelDensity(1);
 }
+
 
 // =========================================
 // MAIN LOOP
