@@ -30,12 +30,12 @@ done
 #   fork-url    = the team's fork URL
 # Forks are public, so use HTTPS URLs (no SSH keys or sign-in needed).
 TEAMS=(
-  "team1|Team1|https://github.com/TEAM1/Reactive_Signs_2026.git"
-  "team2|Team2|https://github.com/TEAM2/Reactive_Signs_2026.git"
-  "team3|Team3|https://github.com/TEAM3/Reactive_Signs_2026.git"
-  "team4|Team4|https://github.com/TEAM4/Reactive_Signs_2026.git"
-  "team5|Team5|https://github.com/TEAM5/Reactive_Signs_2026.git"
-  "team6|Team6|https://github.com/TEAM6/Reactive_Signs_2026.git"
+  "team1|Team1|https://github.com/minh261202/Reactive_Signs_2026.git"
+  "team2|Team2|https://github.com/muellersar/Reactive_Signs_2026.git"
+  "team3|Team3|https://github.com/u-till/Reactive_Signs_2026.git"
+  "team4|Team4|https://github.com/derobiiin/Reactive_Signs_2026.git"
+  "team5|Team5|https://github.com/TamaBada/Reactive_Signs_2026.git"
+  "team6|Team6|https://github.com/abhiiviir/Reactive_Signs_2026.git"
 )
 # -------------------------------------------------------------------------
 
@@ -61,13 +61,21 @@ update_team() {
     return
   fi
 
-  # Pull ONLY this team's folder from their branch into the working tree.
-  if ! git checkout "$name/$BRANCH" -- "$path"; then
+  # Skip a fork that no longer has the poster, so a deleted or renamed folder
+  # cannot wipe the poster here.
+  if ! git cat-file -e "$name/$BRANCH:$path/index.html" 2>/dev/null; then
+    echo "  $path/index.html is missing in the fork, skipping."
+    return
+  fi
+
+  # Make ONLY this team's folder match their branch exactly and stage the
+  # result. Unlike 'git checkout <branch> -- <path>', this also removes files
+  # the team deleted. Needs Git 2.23 or newer.
+  if ! git restore --source="$name/$BRANCH" --staged --worktree -- "$path"; then
     echo "  Could not update $path, skipping."
     return
   fi
 
-  git add "$path"
   echo "  Updated $path"
 }
 

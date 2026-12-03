@@ -1,0 +1,38 @@
+name: Sync Team Posters
+
+on:
+  # Run automatically every 15 minutes
+  schedule:
+    - cron: '*/15 * * * *'
+  # Allow manual trigger from the Actions tab (with optional team filter)
+  workflow_dispatch:
+    inputs:
+      team:
+        description: 'Specific team folder (e.g. Team1) or leave empty for all'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    # Every team fork inherits this file: only sync in the central repository.
+    if: github.repository == 'IAD-ZHDK/Reactive_Signs_2026'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Configure Git identity
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Run updateTeams.sh
+        env:
+          # Passed through the environment so the typed text cannot run as a command.
+          TEAM: ${{ inputs.team }}
+        run: bash scripts/updateTeams.sh "$TEAM"
