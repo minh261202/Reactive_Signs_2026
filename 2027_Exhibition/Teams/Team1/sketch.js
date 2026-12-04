@@ -13,6 +13,11 @@
 // VISUAL SETTINGS
 // =========================================
 
+// Inverted: white on black.
+
+var BACKGROUND_COLOR = 0;
+var FOREGROUND_COLOR = 255;
+
 var FILL_WIDTH = 0.985;
 var FILL_HEIGHT = 0.985;
 
@@ -47,12 +52,19 @@ var MEMORY_SPEED = 14.0;
 var ERROR_DEFORMATION = 0.65;
 
 // Number of geometrical configurations.
-// 0-5 are the original shapes, 6-13 are new.
-var SHAPE_COUNT = 14;
+// 0 Compression
+// 1 Spherical projection
+// 2 Shared axis
+// 3 Intersecting planes
+// 4 Figure eight
+// 5 Trefoil
+// 6 Astroid
+// 7 Square field
+var SHAPE_COUNT = 8;
 
 // How many shapes the vertical cursor
 // position can shift the selection by.
-var VERTICAL_SHAPE_RANGE = 5.0;
+var VERTICAL_SHAPE_RANGE = 3.0;
 
 // =========================================
 // LEARNING SETTINGS
@@ -82,6 +94,9 @@ var bpInput = 0;
 // Vertical cursor position, 0 = top, 1 = bottom.
 var bpTargetY = 0.5;
 var bpInputY = 0.5;
+
+// Stays at the centre until the mouse has moved.
+var bpMouseSeen = false;
 
 var bpWeights = [];
 var bpBiases = [];
@@ -127,11 +142,17 @@ function setup() {
 
 function draw() {
 
-  background(255);
+  background(BACKGROUND_COLOR);
 
   if (width < 1 || height < 1) return;
 
   if (!bpReady) {
+
+    // Start directly in the shape that belongs
+    // to the current cursor position, so nothing
+    // has to animate on startup.
+
+    bpInteraction(1000);
 
     bpInitialize();
 
@@ -196,6 +217,24 @@ function draw() {
 // INITIALIZE THE NEURAL NETWORK
 // =========================================
 
+function bpTargetShape() {
+
+  var maxShape = SHAPE_COUNT - 1;
+
+  var horizontal =
+
+    (bpInput + 1) * 0.5 *
+
+    (maxShape - VERTICAL_SHAPE_RANGE);
+
+  var vertical =
+
+    bpInputY * VERTICAL_SHAPE_RANGE;
+
+  return horizontal + vertical;
+
+}
+
 function bpInitialize() {
 
   bpWeights = [];
@@ -206,6 +245,8 @@ function bpInitialize() {
 
   bpGradients = [];
   bpStates = [];
+
+  var startShape = bpTargetShape();
 
   for (var j = 0; j < LAYER_COUNT; j++) {
 
@@ -219,7 +260,9 @@ function bpInitialize() {
 
     bpVisualErrors.push(0);
 
-    bpStates.push(0);
+    // Every layer starts in the current shape.
+
+    bpStates.push(startShape);
 
   }
 
@@ -245,8 +288,23 @@ function windowResized() {
 
 function bpInteraction(dt) {
 
-  var x = mouseX / width;
-  var y = mouseY / height;
+  var x = 0.5;
+  var y = 0.5;
+
+  // p5 reports 0, 0 until the mouse has moved.
+
+  if (mouseX !== 0 || mouseY !== 0) {
+
+    bpMouseSeen = true;
+
+  }
+
+  if (bpMouseSeen) {
+
+    x = mouseX / width;
+    y = mouseY / height;
+
+  }
 
   // Poster tracking compatibility.
 
@@ -421,8 +479,6 @@ function bpUpdateGeometry(dt) {
 
     1 - Math.exp(-dt * MEMORY_SPEED);
 
-  var maxShape = SHAPE_COUNT - 1;
-
   // The viewer's position determines
   // the desired spatial organization.
   // Horizontal movement walks through the
@@ -430,17 +486,7 @@ function bpUpdateGeometry(dt) {
   // shifts the selection further
   // (top = lower shapes, bottom = higher shapes).
 
-  var horizontal =
-
-    (bpInput + 1) * 0.5 *
-
-    (maxShape - VERTICAL_SHAPE_RANGE);
-
-  var vertical =
-
-    bpInputY * VERTICAL_SHAPE_RANGE;
-
-  var targetShape = horizontal + vertical;
+  var targetShape = bpTargetShape();
 
   bpStates[0] +=
 
@@ -478,7 +524,7 @@ function bpUpdateGeometry(dt) {
 }
 
 // =========================================
-// GEOMETRICAL CONFIGURATIONS (14)
+// GEOMETRICAL CONFIGURATIONS (8)
 // =========================================
 
 function bpGeometry(k, t, j) {
@@ -493,7 +539,7 @@ function bpGeometry(k, t, j) {
   var x = 0;
   var y = 0;
 
-  // 01 — COMPRESSION
+  // 00 — COMPRESSION
   // Horizontal geometrical planes.
 
   if (k === 0) {
@@ -506,7 +552,7 @@ function bpGeometry(k, t, j) {
 
   }
 
-  // 02 — SPHERICAL PROJECTION
+  // 01 — SPHERICAL PROJECTION
 
   else if (k === 1) {
 
@@ -520,7 +566,7 @@ function bpGeometry(k, t, j) {
 
   }
 
-  // 03 — SHARED AXIS
+  // 02 — SHARED AXIS
 
   else if (k === 2) {
 
@@ -532,7 +578,7 @@ function bpGeometry(k, t, j) {
 
   }
 
-  // 04 — INTERSECTING PLANES
+  // 03 — INTERSECTING PLANES
 
   else if (k === 3) {
 
@@ -551,36 +597,10 @@ function bpGeometry(k, t, j) {
 
   }
 
-  // 05 — OPTICAL FOLD
-
-  else if (k === 4) {
-
-    x = 0.32 * c +
-
-      q * 0.12 * Math.sin(2 * t);
-
-    y = 0.46 * s +
-
-      q * 0.025 * c;
-
-  }
-
-  // 06 — ASYMMETRICAL ORBITS
-
-  else if (k === 5) {
-
-    var r = 1 - v * 0.55;
-
-    x = 0.32 * r * c + q * 0.14;
-
-    y = 0.34 * r * s + q * 0.14;
-
-  }
-
-  // 07 — FIGURE EIGHT
+  // 04 — FIGURE EIGHT
   // Lemniscate that opens up across layers.
 
-  else if (k === 6) {
+  else if (k === 4) {
 
     x = 0.46 * s;
 
@@ -588,10 +608,10 @@ function bpGeometry(k, t, j) {
 
   }
 
-  // 08 — TREFOIL
+  // 05 — TREFOIL
   // Three-petal rose, nested.
 
-  else if (k === 7) {
+  else if (k === 5) {
 
     var rose = (0.55 + 0.45 * Math.cos(3 * t)) *
 
@@ -603,10 +623,23 @@ function bpGeometry(k, t, j) {
 
   }
 
-  // 09 — SQUARE FIELD
+  // 06 — ASTROID
+  // Four-pointed star, shrinking inwards.
+
+  else if (k === 6) {
+
+    var shrink = 1 - v * 0.55;
+
+    x = 0.46 * shrink * c * c * c;
+
+    y = 0.46 * shrink * s * s * s;
+
+  }
+
+  // 07 — SQUARE FIELD
   // Superellipse, rotating slightly per layer.
 
-  else if (k === 8) {
+  else {
 
     var sx = Math.sign(c) * Math.pow(Math.abs(c), 0.45);
     var sy = Math.sign(s) * Math.pow(Math.abs(s), 0.45);
@@ -618,73 +651,6 @@ function bpGeometry(k, t, j) {
     x = size * (sx * Math.cos(rot) - sy * Math.sin(rot));
 
     y = size * (sx * Math.sin(rot) + sy * Math.cos(rot));
-
-  }
-
-  // 10 — LISSAJOUS
-  // Phase-shifted resonance.
-
-  else if (k === 9) {
-
-    x = 0.46 * Math.sin(2 * t + q * 0.7);
-
-    y = 0.46 * Math.sin(3 * t);
-
-  }
-
-  // 11 — WAVE PLANES
-  // Horizontal planes carrying a standing wave.
-
-  else if (k === 10) {
-
-    x = 0.46 * c;
-
-    y = q * 0.36 +
-
-      0.07 * Math.sin(3 * t + q * 2.2);
-
-  }
-
-  // 12 — ASTROID
-  // Four-pointed star, shrinking inwards.
-
-  else if (k === 11) {
-
-    var shrink = 1 - v * 0.55;
-
-    x = 0.46 * shrink * c * c * c;
-
-    y = 0.46 * shrink * s * s * s;
-
-  }
-
-  // 13 — HYPOTROCHOID
-  // Looping rosette, twisted per layer.
-
-  else if (k === 12) {
-
-    var hx = 0.33 * c + 0.13 * Math.cos(4 * t);
-
-    var hy = 0.33 * s - 0.13 * Math.sin(4 * t);
-
-    var twist = q * 0.45;
-
-    x = hx * Math.cos(twist) - hy * Math.sin(twist);
-
-    y = hx * Math.sin(twist) + hy * Math.cos(twist);
-
-  }
-
-  // 14 — CARDIOID
-  // Heart-like curve, nested.
-
-  else {
-
-    var scale = 0.5 + 0.5 * v;
-
-    x = scale * (0.20 * (2 * c - Math.cos(2 * t)) + 0.19);
-
-    y = scale * 0.20 * (2 * s - Math.sin(2 * t));
 
   }
 
@@ -977,7 +943,7 @@ function bpDrawStrings() {
 
   noFill();
 
-  stroke(0);
+  stroke(FOREGROUND_COLOR);
 
   strokeWeight(
 
@@ -1016,7 +982,7 @@ function bpDrawConnections() {
 
   noFill();
 
-  stroke(0);
+  stroke(FOREGROUND_COLOR);
 
   strokeWeight(
 
@@ -1071,7 +1037,7 @@ function bpDrawConnections() {
 }
 
 // =========================================
-// DRAW HOLLOW CIRCLES
+// DRAW FILLED CIRCLES
 // =========================================
 
 function bpDrawCircles() {
@@ -1080,9 +1046,9 @@ function bpDrawCircles() {
 
   var diameter = unit * CIRCLE_SIZE;
 
-  fill(0);
+  fill(FOREGROUND_COLOR);
 
-  stroke(0);
+  stroke(FOREGROUND_COLOR);
 
   strokeWeight(
 
