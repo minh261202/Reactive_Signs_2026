@@ -1,92 +1,96 @@
 
 // REACTIVE SIGNS 2026
 // INTERDEPENDENCE
-// RESIDUAL GEOMETRY V2
+// ERROR & CORRECTION
 //
-// Smooth optical interference
-// Continuous geometrical transformation
-// Delayed geometrical memory
+// Forward propagation
+// Error detection
+// Backpropagation
+// Geometrical memory
+// Continuous transformation
 
 // =========================================
-// SETTINGS
+// VISUAL SETTINGS
 // =========================================
 
-// Composition
-
-var FILL_WIDTH = 0.94;
+var FILL_WIDTH = 0.93;
 var FILL_HEIGHT = 0.95;
 
-// Optical structure
+var LAYER_COUNT = 9;
+var NODES_PER_LAYER = 12;
 
-var PATH_COUNT = 24;
-var PATH_RESOLUTION = 300;
+var STRING_COUNT = 3;
+var STRING_WEIGHT = 0.00085;
+var STRING_SPREAD = 0.0035;
 
-var LINE_WEIGHT = 0.0009;
+var CIRCLE_SIZE = 0.019;
+var CIRCLE_STROKE = 0.0016;
 
-// Circles
+var PATH_RESOLUTION = 240;
 
-var POINTS_PER_PATH = 7;
-var NODE_PATH_INTERVAL = 4;
+// Connections between layers
 
-var CIRCLE_SIZE = 0.026;
-var CIRCLE_STROKE = 0.0018;
+var CROSS_CONNECTIONS = true;
+var CONNECTION_COUNT = 3;
+var CONNECTION_WEIGHT = 0.0007;
 
-// Circulation
+// =========================================
+// MOVEMENT SETTINGS
+// =========================================
 
 var FLOW_SPEED = 0.035;
 
-// Interaction
-
-var INTERACTION_STRENGTH = 6.28;
-
-// Smoothness
-
 var INPUT_SMOOTHING = 2.0;
-var MORPH_SMOOTHING = 1.8;
+var GEOMETRY_SMOOTHING = 1.5;
 
-// Geometrical memory
+var MEMORY_SPEED = 14.0;
 
-var MEMORY_SPEED = 18.0;
+var ERROR_DEFORMATION = 0.65;
 
-// Optical variation
+var SHAPE_RANGE = 5.0;
 
-var OPTICAL_SPREAD = 0.65;
-var FOLD_AMOUNT = 0.45;
+// =========================================
+// LEARNING SETTINGS
+// =========================================
 
-// Subtle breathing
+var LEARNING_RATE = 0.35;
 
-var BREATH_AMOUNT = 0.003;
-var BREATH_SPEED = 0.3;
+var TRAINING_STEPS = 3;
 
-// Fullscreen normalization
+var TARGET_GAIN = 0.85;
 
-var FRAME_SMOOTHING = 2.5;
+var WEIGHT_LIMIT = 2.5;
 
 // =========================================
 // GLOBAL VARIABLES
 // =========================================
 
-var rgTime = 0;
-var rgTravel = 0;
-var rgLastTime = 0;
+var bpTAU = Math.PI * 2;
 
-var rgTarget = 0;
-var rgInput = 0;
-var rgPosition = 0;
+var bpTime = 0;
+var bpTravel = 0;
+var bpLastTime = 0;
 
-var rgStates = [];
-var rgPaths = [];
+var bpTarget = 0;
+var bpInput = 0;
 
-var rgCenterX = 0;
-var rgCenterY = 0;
+var bpWeights = [];
+var bpBiases = [];
 
-var rgExtentX = 1;
-var rgExtentY = 1;
+var bpActivations = [];
+var bpGradients = [];
 
-var rgFrameReady = false;
-var rgReady = false;
+var bpVisualWeights = [];
+var bpVisualErrors = [];
 
-var rgTAU = Math.PI * 2;
+var bpStates = [];
+
+var bpPaths = [];
+var bpNodes = [];
+
+var bpLoss = 0;
+
+var bpReady = false;
 
 // =========================================
 // SETUP
@@ -104,7 +108,7 @@ function setup() {
 
   }
 
-  rgLastTime = millis();
+  bpLastTime = millis();
 
 }
 
@@ -118,11 +122,11 @@ function draw() {
 
   if (width < 1 || height < 1) return;
 
-  if (!rgReady) {
+  if (!bpReady) {
 
-    rgInitialize();
+    bpInitialize();
 
-    rgReady = true;
+    bpReady = true;
 
   }
 
@@ -132,39 +136,81 @@ function draw() {
 
     0.05,
 
-    Math.max(0, (now - rgLastTime) / 1000)
+    Math.max(0, (now - bpLastTime) / 1000)
 
   );
 
-  rgLastTime = now;
+  bpLastTime = now;
 
-  rgTime += dt;
+  bpTime += dt;
+  bpTravel += dt * FLOW_SPEED;
 
-  rgTravel += dt * FLOW_SPEED;
+  // 01 — Detect viewer movement.
 
-  rgInteraction();
+  bpInteraction(dt);
 
-  rgUpdateMotion(dt);
+  // 02 — Forward and backward propagation.
 
-  rgGeneratePaths(dt);
+  for (var i = 0; i < TRAINING_STEPS; i++) {
 
-  rgDrawStrings();
+    bpForward();
 
-  rgDrawCircles();
+    bpBackward(dt / TRAINING_STEPS);
+
+  }
+
+  // 03 — Translate learning into geometry.
+
+  bpUpdateGeometry(dt);
+
+  // 04 — Construct the visual network.
+
+  bpGeneratePaths();
+
+  bpGenerateNodes();
+
+  // 05 — Draw the network.
+
+  bpDrawStrings();
+
+  if (CROSS_CONNECTIONS) {
+
+    bpDrawConnections();
+
+  }
+
+  bpDrawCircles();
 
 }
 
 // =========================================
-// INITIALIZATION
+// INITIALIZE THE NEURAL NETWORK
 // =========================================
 
-function rgInitialize() {
+function bpInitialize() {
 
-  rgStates = [];
+  bpWeights = [];
+  bpBiases = [];
 
-  for (var j = 0; j < PATH_COUNT; j++) {
+  bpVisualWeights = [];
+  bpVisualErrors = [];
 
-    rgStates.push(0);
+  bpGradients = [];
+  bpStates = [];
+
+  for (var j = 0; j < LAYER_COUNT; j++) {
+
+    bpWeights.push(0.92);
+
+    bpBiases.push(0);
+
+    bpGradients.push(0);
+
+    bpVisualWeights.push(0.92);
+
+    bpVisualErrors.push(0);
+
+    bpStates.push(0);
 
   }
 
@@ -185,10 +231,10 @@ function windowResized() {
 }
 
 // =========================================
-// CURSOR INTERACTION
+// DETECT VIEWER MOVEMENT
 // =========================================
 
-function rgInteraction() {
+function bpInteraction(dt) {
 
   var x = mouseX / width;
 
@@ -209,326 +255,408 @@ function rgInteraction() {
 
   if (!Number.isFinite(x)) return;
 
-  x = rgClamp(x, 0, 1);
+  x = bpClamp(x, 0, 1);
 
-  // Continuous interaction.
-  // No sudden shape changes.
+  bpTarget = x * 2 - 1;
 
-  rgTarget = x * INTERACTION_STRENGTH;
+  // Smooth the incoming information.
+
+  var blend =
+
+    1 - Math.exp(-dt * INPUT_SMOOTHING);
+
+  bpInput +=
+
+    (bpTarget - bpInput) * blend;
 
 }
 
 // =========================================
-// DOUBLE-DAMPENED MOVEMENT
+// FORWARD PROPAGATION
 // =========================================
 
-function rgUpdateMotion(dt) {
+function bpForward() {
 
-  // First smoothing stage:
-  // filter the cursor movement.
+  bpActivations = [bpInput];
 
-  var inputBlend =
+  for (var j = 0; j < LAYER_COUNT; j++) {
 
-    1 - Math.exp(-dt * INPUT_SMOOTHING);
+    var z =
 
-  rgInput +=
+      bpActivations[j] * bpWeights[j] +
 
-    (rgTarget - rgInput) * inputBlend;
+      bpBiases[j];
 
-  // Second smoothing stage:
-  // soften the geometrical response.
+    var activation = Math.tanh(z);
 
-  var morphBlend =
+    bpActivations.push(activation);
 
-    1 - Math.exp(-dt * MORPH_SMOOTHING);
+  }
 
-  rgPosition +=
+  // Compare the output with the desired output.
 
-    (rgInput - rgPosition) * morphBlend;
+  var output = bpActivations[LAYER_COUNT];
 
-  // Geometrical memory.
+  var desired = bpInput * TARGET_GAIN;
 
-  var memoryBlend =
+  var error = output - desired;
 
-    1 - Math.exp(-dt * MEMORY_SPEED);
+  // Mean squared error for one output.
 
-  rgStates[0] +=
+  bpLoss = 0.5 * error * error;
 
-    (rgPosition - rgStates[0]) *
+}
 
-    memoryBlend;
+// =========================================
+// BACKPROPAGATION
+// =========================================
 
-  // Each string follows the preceding
-  // string with a small delay.
+function bpBackward(dt) {
 
-  for (var j = 1; j < PATH_COUNT; j++) {
+  var output = bpActivations[LAYER_COUNT];
 
-    rgStates[j] +=
+  var desired = bpInput * TARGET_GAIN;
 
-      (rgStates[j - 1] - rgStates[j]) *
+  // Derivative of the loss.
 
-      memoryBlend;
+  var delta = output - desired;
+
+  // Propagate the error backwards.
+
+  for (var j = LAYER_COUNT - 1; j >= 0; j--) {
+
+    var activation = bpActivations[j + 1];
+
+    // Derivative of tanh.
+
+    delta *= 1 - activation * activation;
+
+    // Gradients for weight and bias.
+
+    var weightGradient =
+
+      delta * bpActivations[j];
+
+    var biasGradient = delta;
+
+    bpGradients[j] = delta;
+
+    // Use the original weight for propagation.
+
+    var oldWeight = bpWeights[j];
+
+    // Gradient descent.
+
+    bpWeights[j] -=
+
+      LEARNING_RATE * weightGradient * dt;
+
+    bpBiases[j] -=
+
+      LEARNING_RATE * biasGradient * dt;
+
+    bpWeights[j] = bpClamp(
+
+      bpWeights[j],
+
+      -WEIGHT_LIMIT,
+
+      WEIGHT_LIMIT
+
+    );
+
+    bpBiases[j] = bpClamp(
+
+      bpBiases[j],
+
+      -WEIGHT_LIMIT,
+
+      WEIGHT_LIMIT
+
+    );
+
+    delta *= oldWeight;
 
   }
 
 }
 
 // =========================================
-// CONTINUOUS GEOMETRY
+// GEOMETRICAL MEMORY
 // =========================================
 
-function rgGeometry(t, layer, state) {
+function bpUpdateGeometry(dt) {
 
-  var v =
+  var blend =
 
-    layer / Math.max(1, PATH_COUNT - 1);
+    1 - Math.exp(-dt * GEOMETRY_SMOOTHING);
+
+  var memory =
+
+    1 - Math.exp(-dt * MEMORY_SPEED);
+
+  // The viewer's position determines
+  // the desired spatial organization.
+
+  var targetShape =
+
+    (bpInput + 1) * 0.5 * SHAPE_RANGE;
+
+  bpStates[0] +=
+
+    (targetShape - bpStates[0]) * blend;
+
+  for (var j = 1; j < LAYER_COUNT; j++) {
+
+    bpStates[j] +=
+
+      (bpStates[j - 1] - bpStates[j]) *
+
+      memory;
+
+  }
+
+  // The actual neural network parameters
+  // determine the deformation of each layer.
+
+  for (var j = 0; j < LAYER_COUNT; j++) {
+
+    bpVisualWeights[j] +=
+
+      (bpWeights[j] - bpVisualWeights[j]) *
+
+      blend;
+
+    bpVisualErrors[j] +=
+
+      (bpGradients[j] - bpVisualErrors[j]) *
+
+      blend;
+
+  }
+
+}
+
+// =========================================
+// SIX GEOMETRICAL CONFIGURATIONS
+// =========================================
+
+function bpGeometry(k, t, j) {
+
+  var v = j / Math.max(1, LAYER_COUNT - 1);
 
   var q = v * 2 - 1;
 
   var c = Math.cos(t);
   var s = Math.sin(t);
 
-  // Slowly changing geometrical phase.
+  var x = 0;
+  var y = 0;
 
-  var a = state + q * OPTICAL_SPREAD;
+  // 01 — COMPRESSION
+  // Horizontal geometrical planes.
 
-  // Continuous folding coefficients.
+  if (k === 0) {
 
-  var fold = Math.sin(a);
+    x = 0.46 * c;
 
-  var expansion = Math.cos(a);
+    y = q * 0.40 +
 
-  var twist = Math.sin(a * 0.5);
+      (0.012 + 0.065 * q * q) * s;
 
-  // Optical structure.
+  }
 
-  var x =
+  // 02 — SPHERICAL PROJECTION
 
-    c * (0.78 + 0.18 * expansion) +
+  else if (k === 1) {
 
-    Math.sin(2 * t) *
+    var latitude = q * 1.35;
 
-    fold * FOLD_AMOUNT;
+    x = 0.46 * Math.cos(latitude) * c;
 
-  var y =
+    y = 0.43 * Math.sin(latitude) +
 
-    s * (0.92 + 0.06 * expansion) +
+      0.085 * Math.cos(latitude) * s;
 
-    Math.cos(2 * t) *
+  }
 
-    q * 0.10 * twist;
+  // 03 — SHARED AXIS
 
-  // Gradual separation of the layers.
+  else if (k === 2) {
 
-  x += q * 0.10;
+    x = q * 0.20 * (1 - c) +
 
-  x +=
+      0.025 * c;
 
-    q * Math.sin(t + state * 0.5) *
+    y = 0.46 * s;
 
-    0.12;
+  }
 
-  y +=
+  // 04 — INTERSECTING PLANES
 
-    q * Math.cos(t + state * 0.3) *
+  else if (k === 3) {
 
-    0.06;
+    var angle = q * 1.2;
 
-  // Slowly changing inclination.
+    var px = 0.12 * c;
+    var py = 0.46 * s;
 
-  var angle =
+    x = px * Math.cos(angle) -
 
-    Math.sin(state * 0.5) * 0.18 +
+      py * Math.sin(angle);
 
-    q * Math.sin(state) * 0.12;
+    y = px * Math.sin(angle) +
 
-  var rx =
+      py * Math.cos(angle);
 
-    x * Math.cos(angle) -
+  }
 
-    y * Math.sin(angle);
+  // 05 — OPTICAL FOLD
 
-  var ry =
+  else if (k === 4) {
 
-    x * Math.sin(angle) +
+    x = 0.32 * c +
 
-    y * Math.cos(angle);
+      q * 0.12 * Math.sin(2 * t);
 
-  // Almost imperceptible breathing.
+    y = 0.46 * s +
 
-  var breath = 1 +
+      q * 0.025 * c;
 
-    Math.sin(
+  }
 
-      rgTime * BREATH_SPEED +
+  // 06 — ASYMMETRICAL ORBITS
 
-      v * Math.PI
+  else {
 
-    ) * BREATH_AMOUNT;
+    var r = 1 - v * 0.55;
 
-  return {
+    x = 0.32 * r * c + q * 0.14;
 
-    x: rx * breath,
+    y = 0.34 * r * s + q * 0.14;
 
-    y: ry * breath
+  }
 
-  };
+  return { x: x, y: y };
 
 }
 
 // =========================================
-// GENERATE ALL PATHS
+// TRANSLATE LEARNING INTO GEOMETRY
 // =========================================
 
-function rgGeneratePaths(dt) {
+function bpPoint(t, j) {
 
-  rgPaths = [];
+  var state = bpClamp(bpStates[j], 0, 5);
 
-  var minX = Infinity;
-  var maxX = -Infinity;
+  var a = Math.floor(state);
 
-  var minY = Infinity;
-  var maxY = -Infinity;
+  var b = Math.min(5, a + 1);
 
-  for (var j = 0; j < PATH_COUNT; j++) {
+  var blend = bpEase(state - a);
+
+  var p = bpGeometry(a, t, j);
+
+  var q = bpGeometry(b, t, j);
+
+  var x = bpMix(p.x, q.x, blend);
+
+  var y = bpMix(p.y, q.y, blend);
+
+  // Learned weight.
+
+  var weight = bpVisualWeights[j] - 0.92;
+
+  // Backpropagated error.
+
+  var error = bpVisualErrors[j];
+
+  // Changes in the learned parameters
+  // influence the shape of each layer.
+
+  x += weight * 0.045 * Math.sin(2 * t);
+
+  y += weight * 0.025 * Math.cos(t);
+
+  // Errors introduce temporary tension.
+
+  x += error *
+
+    ERROR_DEFORMATION *
+
+    0.20 * Math.sin(2 * t);
+
+  y += error *
+
+    ERROR_DEFORMATION *
+
+    0.12 * Math.cos(t);
+
+  return { x: x, y: y };
+
+}
+
+// =========================================
+// GENERATE FULLSCREEN PATHS
+// =========================================
+
+function bpGeneratePaths() {
+
+  bpPaths = [];
+
+  var maxX = 0;
+  var maxY = 0;
+
+  for (var j = 0; j < LAYER_COUNT; j++) {
 
     var path = [];
 
     for (var i = 0; i < PATH_RESOLUTION; i++) {
 
-      var t =
+      var t = i / PATH_RESOLUTION * bpTAU;
 
-        i / PATH_RESOLUTION * rgTAU;
+      var p = bpPoint(t, j);
 
-      var p = rgGeometry(
+      maxX = Math.max(maxX, Math.abs(p.x));
 
-        t,
-
-        j,
-
-        rgStates[j]
-
-      );
-
-      minX = Math.min(minX, p.x);
-      maxX = Math.max(maxX, p.x);
-
-      minY = Math.min(minY, p.y);
-      maxY = Math.max(maxY, p.y);
+      maxY = Math.max(maxY, Math.abs(p.y));
 
       path.push(p);
 
     }
 
-    rgPaths.push(path);
+    bpPaths.push(path);
 
   }
 
-  // =====================================
-  // SMOOTH FULLSCREEN NORMALIZATION
-  // =====================================
-
-  var targetCX = (minX + maxX) * 0.5;
-  var targetCY = (minY + maxY) * 0.5;
-
-  var targetEX = Math.max(
-
-    0.001,
-
-    maxX - minX
-
-  );
-
-  var targetEY = Math.max(
-
-    0.001,
-
-    maxY - minY
-
-  );
-
-  if (!rgFrameReady) {
-
-    rgCenterX = targetCX;
-    rgCenterY = targetCY;
-
-    rgExtentX = targetEX;
-    rgExtentY = targetEY;
-
-    rgFrameReady = true;
-
-  }
-
-  var frameBlend =
-
-    1 - Math.exp(-dt * FRAME_SMOOTHING);
-
-  rgCenterX +=
-
-    (targetCX - rgCenterX) * frameBlend;
-
-  rgCenterY +=
-
-    (targetCY - rgCenterY) * frameBlend;
-
-  rgExtentX +=
-
-    (targetEX - rgExtentX) * frameBlend;
-
-  rgExtentY +=
-
-    (targetEY - rgExtentY) * frameBlend;
-
-  // Keep the geometry inside the format
-  // while avoiding sudden enlargement.
-
-  var safeExtentX = Math.max(
-
-    rgExtentX,
-
-    2 * Math.abs(maxX - rgCenterX),
-
-    2 * Math.abs(minX - rgCenterX)
-
-  );
-
-  var safeExtentY = Math.max(
-
-    rgExtentY,
-
-    2 * Math.abs(maxY - rgCenterY),
-
-    2 * Math.abs(minY - rgCenterY)
-
-  );
+  // Keep a stable composition.
+  // Only reduce scale when necessary.
 
   var sx =
 
-    width * FILL_WIDTH / safeExtentX;
+    width * FILL_WIDTH /
+
+    Math.max(1, maxX * 2);
 
   var sy =
 
-    height * FILL_HEIGHT / safeExtentY;
+    height * FILL_HEIGHT /
 
-  for (var j = 0; j < rgPaths.length; j++) {
+    Math.max(1, maxY * 2);
 
-    var path = rgPaths[j];
+  for (var j = 0; j < bpPaths.length; j++) {
+
+    var path = bpPaths[j];
 
     for (var i = 0; i < path.length; i++) {
 
-      var p = path[i];
+      path[i].x = width * 0.5 + path[i].x * sx;
 
-      p.x = width * 0.5 +
-
-        (p.x - rgCenterX) * sx;
-
-      p.y = height * 0.5 +
-
-        (p.y - rgCenterY) * sy;
+      path[i].y = height * 0.5 + path[i].y * sy;
 
     }
 
-    rgPaths[j] = rgResample(path);
+    bpPaths[j] = bpResample(path);
 
   }
 
@@ -538,7 +666,7 @@ function rgGeneratePaths(dt) {
 // ARC-LENGTH RESAMPLING
 // =========================================
 
-function rgResample(path) {
+function bpResample(path) {
 
   var count = path.length;
 
@@ -552,11 +680,13 @@ function rgResample(path) {
 
     var b = path[(i + 1) % count];
 
-    var dx = b.x - a.x;
+    total += Math.hypot(
 
-    var dy = b.y - a.y;
+      b.x - a.x,
 
-    total += Math.sqrt(dx * dx + dy * dy);
+      b.y - a.y
+
+    );
 
     distances.push(total);
 
@@ -582,19 +712,17 @@ function rgResample(path) {
 
     }
 
-    var length = Math.max(
-
-      0.000001,
-
-      distances[index + 1] -
-
-      distances[index]
-
-    );
-
     var f =
 
-      (target - distances[index]) / length;
+      (target - distances[index]) /
+
+      Math.max(
+
+        0.000001,
+
+        distances[index + 1] - distances[index]
+
+      );
 
     var a = path[index];
 
@@ -602,9 +730,9 @@ function rgResample(path) {
 
     result.push({
 
-      x: rgMix(a.x, b.x, f),
+      x: bpMix(a.x, b.x, f),
 
-      y: rgMix(a.y, b.y, f)
+      y: bpMix(a.y, b.y, f)
 
     });
 
@@ -615,52 +743,12 @@ function rgResample(path) {
 }
 
 // =========================================
-// DRAW THE OPTICAL STRINGS
+// SAMPLE PATH
 // =========================================
 
-function rgDrawStrings() {
+function bpSample(j, phase) {
 
-  var unit = Math.min(width, height);
-
-  noFill();
-
-  stroke(0);
-
-  strokeWeight(
-
-    Math.max(0.4, unit * LINE_WEIGHT)
-
-  );
-
-  for (var j = 0; j < rgPaths.length; j++) {
-
-    var path = rgPaths[j];
-
-    beginShape();
-
-    for (var i = 0; i < path.length; i++) {
-
-      vertex(
-
-        path[i].x,
-
-        path[i].y
-
-      );
-
-    }
-
-    endShape(CLOSE);
-
-  }
-
-}
-
-// =========================================
-// SAMPLE A PATH
-// =========================================
-
-function rgSamplePath(path, phase) {
+  var path = bpPaths[j];
 
   phase = ((phase % 1) + 1) % 1;
 
@@ -674,19 +762,217 @@ function rgSamplePath(path, phase) {
 
   return {
 
-    x: rgMix(path[a].x, path[b].x, f),
+    x: bpMix(path[a].x, path[b].x, f),
 
-    y: rgMix(path[a].y, path[b].y, f)
+    y: bpMix(path[a].y, path[b].y, f)
 
   };
 
 }
 
 // =========================================
-// CONTINUOUS CIRCULATION
+// GENERATE CIRCULATING NODES
 // =========================================
 
-function rgDrawCircles() {
+function bpGenerateNodes() {
+
+  bpNodes = [];
+
+  for (var j = 0; j < LAYER_COUNT; j++) {
+
+    var row = [];
+
+    var direction = j % 2 === 0 ? 1 : -1;
+
+    for (var i = 0; i < NODES_PER_LAYER; i++) {
+
+      var phase =
+
+        i / NODES_PER_LAYER +
+
+        bpTravel * direction +
+
+        j * 0.027;
+
+      var p = bpSample(j, phase);
+
+      p.phase = phase;
+
+      row.push(p);
+
+    }
+
+    bpNodes.push(row);
+
+  }
+
+}
+
+// =========================================
+// DRAW FINE OPTICAL STRINGS
+// =========================================
+
+function bpDrawStrings() {
+
+  var unit = Math.min(width, height);
+
+  noFill();
+
+  stroke(0);
+
+  strokeWeight(
+
+    Math.max(0.4, unit * STRING_WEIGHT)
+
+  );
+
+  for (var j = 0; j < LAYER_COUNT; j++) {
+
+    var row = bpNodes[j];
+
+    for (var i = 0; i < row.length; i++) {
+
+      var start = row[i].phase;
+
+      var end = start + 1 / NODES_PER_LAYER;
+
+      for (var f = 0; f < STRING_COUNT; f++) {
+
+        var offset =
+
+          f - (STRING_COUNT - 1) * 0.5;
+
+        beginShape();
+
+        for (var k = 0; k <= 24; k++) {
+
+          var t = k / 24;
+
+          var phase = bpMix(start, end, t);
+
+          var p = bpSample(j, phase);
+
+          var next = bpSample(j, phase + 0.001);
+
+          var dx = next.x - p.x;
+
+          var dy = next.y - p.y;
+
+          var length = Math.max(
+
+            0.00001,
+
+            Math.hypot(dx, dy)
+
+          );
+
+          // Error influences string tension.
+
+          var tension = 1 +
+
+            Math.abs(bpVisualErrors[j]) * 3;
+
+          var spread =
+
+            offset *
+
+            unit *
+
+            STRING_SPREAD *
+
+            Math.sin(t * Math.PI) *
+
+            tension;
+
+          vertex(
+
+            p.x - dy / length * spread,
+
+            p.y + dx / length * spread
+
+          );
+
+        }
+
+        endShape();
+
+      }
+
+    }
+
+  }
+
+}
+
+// =========================================
+// DRAW INTERDEPENDENT CONNECTIONS
+// =========================================
+
+function bpDrawConnections() {
+
+  var unit = Math.min(width, height);
+
+  noFill();
+
+  stroke(0);
+
+  strokeWeight(
+
+    Math.max(0.35, unit * CONNECTION_WEIGHT)
+
+  );
+
+  for (var j = 0; j < LAYER_COUNT - 1; j++) {
+
+    for (var i = 0; i < CONNECTION_COUNT; i++) {
+
+      var index =
+
+        Math.floor(i * NODES_PER_LAYER /
+
+        CONNECTION_COUNT);
+
+      var a = bpNodes[j][
+
+        (index + j) % NODES_PER_LAYER
+
+      ];
+
+      var b = bpNodes[j + 1][
+
+        (index + j + 2) % NODES_PER_LAYER
+
+      ];
+
+      var my = (a.y + b.y) * 0.5;
+
+      var error = bpVisualErrors[j];
+
+      var tension = error * unit * 0.15;
+
+      bezier(
+
+        a.x, a.y,
+
+        a.x + tension, my,
+
+        b.x - tension, my,
+
+        b.x, b.y
+
+      );
+
+    }
+
+  }
+
+}
+
+// =========================================
+// DRAW HOLLOW CIRCLES
+// =========================================
+
+function bpDrawCircles() {
 
   var unit = Math.min(width, height);
 
@@ -702,35 +988,11 @@ function rgDrawCircles() {
 
   );
 
-  for (
+  for (var j = 0; j < bpNodes.length; j++) {
 
-    var j = 0;
+    for (var i = 0; i < bpNodes[j].length; i++) {
 
-    j < PATH_COUNT;
-
-    j += NODE_PATH_INTERVAL
-
-  ) {
-
-    var path = rgPaths[j];
-
-    var direction =
-
-      Math.floor(j / NODE_PATH_INTERVAL)
-
-      % 2 === 0 ? 1 : -1;
-
-    for (var i = 0; i < POINTS_PER_PATH; i++) {
-
-      var phase =
-
-        i / POINTS_PER_PATH +
-
-        rgTravel * direction +
-
-        j * 0.023;
-
-      var p = rgSamplePath(path, phase);
+      var p = bpNodes[j][i];
 
       ellipse(
 
@@ -751,23 +1013,40 @@ function rgDrawCircles() {
 }
 
 // =========================================
+// RESET LEARNING
+// =========================================
+
+function keyPressed() {
+
+  if (key === "r" || key === "R") {
+
+    bpInitialize();
+
+  }
+
+}
+
+// =========================================
 // UTILITIES
 // =========================================
 
-function rgMix(a, b, t) {
+function bpMix(a, b, t) {
 
   return a + (b - a) * t;
 
 }
 
-function rgClamp(x, a, b) {
+function bpClamp(x, a, b) {
 
-  return Math.max(
-
-    a,
-
-    Math.min(b, x)
-
-  );
+  return Math.max(a, Math.min(b, x));
 
 }
+
+function bpEase(t) {
+
+  t = bpClamp(t, 0, 1);
+
+  return t * t * (3 - 2 * t);
+
+}
+// Silas

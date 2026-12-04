@@ -1,92 +1,97 @@
 
 // REACTIVE SIGNS 2026
-// INTERDEPENDENCE
-// RESIDUAL GEOMETRY V2
+// CHAIN PATTERN
+// MIRRORED LINKS
 //
-// Smooth optical interference
-// Continuous geometrical transformation
-// Delayed geometrical memory
+// Circle chains on a grid
+// Mirrored composition
+// Contour lines of a noise field
+// Cursor X: pattern morphing
+// Cursor Y: density of the chains
 
 // =========================================
-// SETTINGS
+// VISUAL SETTINGS
 // =========================================
 
-// Composition
+// Colours
 
-var FILL_WIDTH = 0.94;
-var FILL_HEIGHT = 0.95;
+var BACKGROUND_COLOR = "#1b231f";
+var OUTLINE_COLOR = "#3d9a6d";
+var FILL_COLOR = "#dccaf0";
+var HOLE_COLOR = "#0b0b0b";
 
-// Optical structure
+// Grid (use an odd number for a centred axis)
 
-var PATH_COUNT = 24;
-var PATH_RESOLUTION = 300;
+var GRID_COLUMNS = 17;
 
-var LINE_WEIGHT = 0.0009;
+var MIRROR_X = true;
+var MIRROR_Y = true;
 
-// Circles
+// Shape of the nodes (relative to one grid cell)
 
-var POINTS_PER_PATH = 7;
-var NODE_PATH_INTERVAL = 4;
+var NODE_SIZE = 0.94;
+var OUTLINE_SIZE = 0.15;
+var HOLE_SIZE = 0.40;
 
-var CIRCLE_SIZE = 0.026;
-var CIRCLE_STROKE = 0.0018;
+// Some holes are smaller dots (0 = all equal)
 
-// Circulation
+var HOLE_VARIATION = 0.45;
+
+// Connections between nodes
+
+var CONNECT_DIAGONALS = true;
+
+// Nodes weaker than this are not drawn
+
+var MIN_VISIBLE = 0.12;
+
+// =========================================
+// MOVEMENT SETTINGS
+// =========================================
 
 var FLOW_SPEED = 0.035;
 
-// Interaction
-
-var INTERACTION_STRENGTH = 6.28;
-
-// Smoothness
-
 var INPUT_SMOOTHING = 2.0;
-var MORPH_SMOOTHING = 1.8;
 
-// Geometrical memory
+// How far the cursor (horizontal) travels
+// through the noise field
 
-var MEMORY_SPEED = 18.0;
+var MORPH_RANGE = 3.0;
 
-// Optical variation
+// Pattern size
 
-var OPTICAL_SPREAD = 0.65;
-var FOLD_AMOUNT = 0.45;
+var NOISE_SCALE = 0.30;
+var NOISE_OCTAVES = 2;
+var PATTERN_SEED = 7;
 
-// Subtle breathing
+// Cursor (vertical) changes the thickness
+// of the chains: top = thin, bottom = dense
 
-var BREATH_AMOUNT = 0.003;
-var BREATH_SPEED = 0.3;
-
-// Fullscreen normalization
-
-var FRAME_SMOOTHING = 2.5;
+var BAND_MIN = 0.035;
+var BAND_MAX = 0.20;
 
 // =========================================
 // GLOBAL VARIABLES
 // =========================================
 
-var rgTime = 0;
-var rgTravel = 0;
-var rgLastTime = 0;
+var chTime = 0;
+var chLastTime = 0;
 
-var rgTarget = 0;
-var rgInput = 0;
-var rgPosition = 0;
+var chTargetX = 0.5;
+var chTargetY = 0.5;
 
-var rgStates = [];
-var rgPaths = [];
+var chInputX = 0.5;
+var chInputY = 0.5;
 
-var rgCenterX = 0;
-var rgCenterY = 0;
+var chCols = 1;
+var chRows = 1;
 
-var rgExtentX = 1;
-var rgExtentY = 1;
+var chCell = 1;
 
-var rgFrameReady = false;
-var rgReady = false;
+var chOffsetX = 0;
+var chOffsetY = 0;
 
-var rgTAU = Math.PI * 2;
+var chStrength = [];
 
 // =========================================
 // SETUP
@@ -104,7 +109,11 @@ function setup() {
 
   }
 
-  rgLastTime = millis();
+  noiseSeed(PATTERN_SEED);
+
+  noiseDetail(NOISE_OCTAVES, 0.5);
+
+  chLastTime = millis();
 
 }
 
@@ -114,17 +123,9 @@ function setup() {
 
 function draw() {
 
-  background(255);
+  background(BACKGROUND_COLOR);
 
   if (width < 1 || height < 1) return;
-
-  if (!rgReady) {
-
-    rgInitialize();
-
-    rgReady = true;
-
-  }
 
   var now = millis();
 
@@ -132,41 +133,25 @@ function draw() {
 
     0.05,
 
-    Math.max(0, (now - rgLastTime) / 1000)
+    Math.max(0, (now - chLastTime) / 1000)
 
   );
 
-  rgLastTime = now;
+  chLastTime = now;
 
-  rgTime += dt;
+  chTime += dt;
 
-  rgTravel += dt * FLOW_SPEED;
+  // 01 — Detect viewer movement.
 
-  rgInteraction();
+  chInteraction(dt);
 
-  rgUpdateMotion(dt);
+  // 02 — Build the grid and the pattern.
 
-  rgGeneratePaths(dt);
+  chBuildGrid();
 
-  rgDrawStrings();
+  // 03 — Draw the chains.
 
-  rgDrawCircles();
-
-}
-
-// =========================================
-// INITIALIZATION
-// =========================================
-
-function rgInitialize() {
-
-  rgStates = [];
-
-  for (var j = 0; j < PATH_COUNT; j++) {
-
-    rgStates.push(0);
-
-  }
+  chDrawChains();
 
 }
 
@@ -185,12 +170,13 @@ function windowResized() {
 }
 
 // =========================================
-// CURSOR INTERACTION
+// DETECT VIEWER MOVEMENT
 // =========================================
 
-function rgInteraction() {
+function chInteraction(dt) {
 
   var x = mouseX / width;
+  var y = mouseY / height;
 
   // Poster tracking compatibility.
 
@@ -198,553 +184,345 @@ function rgInteraction() {
 
     typeof poster !== "undefined" &&
     poster &&
-    poster.posNormal &&
-    Number.isFinite(poster.posNormal.x)
+    poster.posNormal
 
   ) {
 
-    x = poster.posNormal.x;
+    if (Number.isFinite(poster.posNormal.x)) {
+
+      x = poster.posNormal.x;
+
+    }
+
+    if (Number.isFinite(poster.posNormal.y)) {
+
+      y = poster.posNormal.y;
+
+    }
 
   }
 
   if (!Number.isFinite(x)) return;
+  if (!Number.isFinite(y)) y = 0.5;
 
-  x = rgClamp(x, 0, 1);
+  chTargetX = chClamp(x, 0, 1);
+  chTargetY = chClamp(y, 0, 1);
 
-  // Continuous interaction.
-  // No sudden shape changes.
+  // Smooth the incoming information.
 
-  rgTarget = x * INTERACTION_STRENGTH;
-
-}
-
-// =========================================
-// DOUBLE-DAMPENED MOVEMENT
-// =========================================
-
-function rgUpdateMotion(dt) {
-
-  // First smoothing stage:
-  // filter the cursor movement.
-
-  var inputBlend =
+  var blend =
 
     1 - Math.exp(-dt * INPUT_SMOOTHING);
 
-  rgInput +=
+  chInputX +=
 
-    (rgTarget - rgInput) * inputBlend;
+    (chTargetX - chInputX) * blend;
 
-  // Second smoothing stage:
-  // soften the geometrical response.
+  chInputY +=
 
-  var morphBlend =
-
-    1 - Math.exp(-dt * MORPH_SMOOTHING);
-
-  rgPosition +=
-
-    (rgInput - rgPosition) * morphBlend;
-
-  // Geometrical memory.
-
-  var memoryBlend =
-
-    1 - Math.exp(-dt * MEMORY_SPEED);
-
-  rgStates[0] +=
-
-    (rgPosition - rgStates[0]) *
-
-    memoryBlend;
-
-  // Each string follows the preceding
-  // string with a small delay.
-
-  for (var j = 1; j < PATH_COUNT; j++) {
-
-    rgStates[j] +=
-
-      (rgStates[j - 1] - rgStates[j]) *
-
-      memoryBlend;
-
-  }
+    (chTargetY - chInputY) * blend;
 
 }
 
 // =========================================
-// CONTINUOUS GEOMETRY
+// BUILD THE GRID AND THE PATTERN
 // =========================================
 
-function rgGeometry(t, layer, state) {
+function chBuildGrid() {
 
-  var v =
+  chCols = Math.max(3, Math.round(GRID_COLUMNS));
 
-    layer / Math.max(1, PATH_COUNT - 1);
+  chCell = width / chCols;
 
-  var q = v * 2 - 1;
+  chRows = Math.max(3, Math.floor(height / chCell));
 
-  var c = Math.cos(t);
-  var s = Math.sin(t);
+  // Keep an odd number of rows for a centred axis.
 
-  // Slowly changing geometrical phase.
+  if (chRows % 2 === 0) chRows -= 1;
 
-  var a = state + q * OPTICAL_SPREAD;
+  chOffsetX = 0;
 
-  // Continuous folding coefficients.
+  chOffsetY = (height - chRows * chCell) * 0.5;
 
-  var fold = Math.sin(a);
+  chStrength = [];
 
-  var expansion = Math.cos(a);
+  for (var j = 0; j < chRows; j++) {
 
-  var twist = Math.sin(a * 0.5);
+    var row = [];
 
-  // Optical structure.
+    for (var i = 0; i < chCols; i++) {
 
-  var x =
-
-    c * (0.78 + 0.18 * expansion) +
-
-    Math.sin(2 * t) *
-
-    fold * FOLD_AMOUNT;
-
-  var y =
-
-    s * (0.92 + 0.06 * expansion) +
-
-    Math.cos(2 * t) *
-
-    q * 0.10 * twist;
-
-  // Gradual separation of the layers.
-
-  x += q * 0.10;
-
-  x +=
-
-    q * Math.sin(t + state * 0.5) *
-
-    0.12;
-
-  y +=
-
-    q * Math.cos(t + state * 0.3) *
-
-    0.06;
-
-  // Slowly changing inclination.
-
-  var angle =
-
-    Math.sin(state * 0.5) * 0.18 +
-
-    q * Math.sin(state) * 0.12;
-
-  var rx =
-
-    x * Math.cos(angle) -
-
-    y * Math.sin(angle);
-
-  var ry =
-
-    x * Math.sin(angle) +
-
-    y * Math.cos(angle);
-
-  // Almost imperceptible breathing.
-
-  var breath = 1 +
-
-    Math.sin(
-
-      rgTime * BREATH_SPEED +
-
-      v * Math.PI
-
-    ) * BREATH_AMOUNT;
-
-  return {
-
-    x: rx * breath,
-
-    y: ry * breath
-
-  };
-
-}
-
-// =========================================
-// GENERATE ALL PATHS
-// =========================================
-
-function rgGeneratePaths(dt) {
-
-  rgPaths = [];
-
-  var minX = Infinity;
-  var maxX = -Infinity;
-
-  var minY = Infinity;
-  var maxY = -Infinity;
-
-  for (var j = 0; j < PATH_COUNT; j++) {
-
-    var path = [];
-
-    for (var i = 0; i < PATH_RESOLUTION; i++) {
-
-      var t =
-
-        i / PATH_RESOLUTION * rgTAU;
-
-      var p = rgGeometry(
-
-        t,
-
-        j,
-
-        rgStates[j]
-
-      );
-
-      minX = Math.min(minX, p.x);
-      maxX = Math.max(maxX, p.x);
-
-      minY = Math.min(minY, p.y);
-      maxY = Math.max(maxY, p.y);
-
-      path.push(p);
+      row.push(chField(i, j));
 
     }
 
-    rgPaths.push(path);
-
-  }
-
-  // =====================================
-  // SMOOTH FULLSCREEN NORMALIZATION
-  // =====================================
-
-  var targetCX = (minX + maxX) * 0.5;
-  var targetCY = (minY + maxY) * 0.5;
-
-  var targetEX = Math.max(
-
-    0.001,
-
-    maxX - minX
-
-  );
-
-  var targetEY = Math.max(
-
-    0.001,
-
-    maxY - minY
-
-  );
-
-  if (!rgFrameReady) {
-
-    rgCenterX = targetCX;
-    rgCenterY = targetCY;
-
-    rgExtentX = targetEX;
-    rgExtentY = targetEY;
-
-    rgFrameReady = true;
-
-  }
-
-  var frameBlend =
-
-    1 - Math.exp(-dt * FRAME_SMOOTHING);
-
-  rgCenterX +=
-
-    (targetCX - rgCenterX) * frameBlend;
-
-  rgCenterY +=
-
-    (targetCY - rgCenterY) * frameBlend;
-
-  rgExtentX +=
-
-    (targetEX - rgExtentX) * frameBlend;
-
-  rgExtentY +=
-
-    (targetEY - rgExtentY) * frameBlend;
-
-  // Keep the geometry inside the format
-  // while avoiding sudden enlargement.
-
-  var safeExtentX = Math.max(
-
-    rgExtentX,
-
-    2 * Math.abs(maxX - rgCenterX),
-
-    2 * Math.abs(minX - rgCenterX)
-
-  );
-
-  var safeExtentY = Math.max(
-
-    rgExtentY,
-
-    2 * Math.abs(maxY - rgCenterY),
-
-    2 * Math.abs(minY - rgCenterY)
-
-  );
-
-  var sx =
-
-    width * FILL_WIDTH / safeExtentX;
-
-  var sy =
-
-    height * FILL_HEIGHT / safeExtentY;
-
-  for (var j = 0; j < rgPaths.length; j++) {
-
-    var path = rgPaths[j];
-
-    for (var i = 0; i < path.length; i++) {
-
-      var p = path[i];
-
-      p.x = width * 0.5 +
-
-        (p.x - rgCenterX) * sx;
-
-      p.y = height * 0.5 +
-
-        (p.y - rgCenterY) * sy;
-
-    }
-
-    rgPaths[j] = rgResample(path);
+    chStrength.push(row);
 
   }
 
 }
 
 // =========================================
-// ARC-LENGTH RESAMPLING
+// PATTERN FIELD
 // =========================================
 
-function rgResample(path) {
+function chMirrorX(i) {
 
-  var count = path.length;
+  return MIRROR_X ? Math.min(i, chCols - 1 - i) : i;
 
-  var distances = [0];
+}
 
-  var total = 0;
+function chMirrorY(j) {
 
-  for (var i = 0; i < count; i++) {
+  return MIRROR_Y ? Math.min(j, chRows - 1 - j) : j;
 
-    var a = path[i];
+}
 
-    var b = path[(i + 1) % count];
+// Contour lines of a noise field become
+// chains of circles. The cursor moves through
+// the field (X) and changes the line
+// thickness (Y).
 
-    var dx = b.x - a.x;
+function chField(i, j) {
 
-    var dy = b.y - a.y;
+  var ci = chMirrorX(i);
+  var cj = chMirrorY(j);
 
-    total += Math.sqrt(dx * dx + dy * dy);
+  var z =
 
-    distances.push(total);
+    chInputX * MORPH_RANGE +
 
-  }
+    chTime * FLOW_SPEED;
 
-  var result = [];
+  var n = noise(
 
-  var index = 0;
+    ci * NOISE_SCALE + 11.3,
 
-  for (var i = 0; i < count; i++) {
+    cj * NOISE_SCALE + 4.7,
 
-    var target = i / count * total;
+    z
 
-    while (
+  );
 
-      index < count - 1 &&
+  var band = chMix(BAND_MIN, BAND_MAX, chInputY);
 
-      distances[index + 1] < target
+  var r = Math.abs(n - 0.5);
 
-    ) {
+  var s = 1 - r / band;
 
-      index++;
+  return chEase(s);
 
-    }
+}
 
-    var length = Math.max(
+// Stable pseudo-random value per mirrored cell.
 
-      0.000001,
+function chHash(i, j) {
 
-      distances[index + 1] -
+  var h = Math.sin(
 
-      distances[index]
+    chMirrorX(i) * 127.1 +
 
-    );
+    chMirrorY(j) * 311.7
 
-    var f =
+  ) * 43758.5453;
 
-      (target - distances[index]) / length;
+  return h - Math.floor(h);
 
-    var a = path[index];
+}
 
-    var b = path[(index + 1) % count];
+function chVisible(i, j) {
 
-    result.push({
+  if (i < 0 || j < 0) return false;
+  if (i >= chCols || j >= chRows) return false;
 
-      x: rgMix(a.x, b.x, f),
-
-      y: rgMix(a.y, b.y, f)
-
-    });
-
-  }
-
-  return result;
+  return chStrength[j][i] > MIN_VISIBLE;
 
 }
 
 // =========================================
-// DRAW THE OPTICAL STRINGS
+// DRAW THE CHAINS
 // =========================================
 
-function rgDrawStrings() {
+function chDrawChains() {
 
-  var unit = Math.min(width, height);
+  var outline = chCell * OUTLINE_SIZE * 2;
 
-  noFill();
+  // 01 — Green outline.
 
-  stroke(0);
+  chDrawPass(OUTLINE_COLOR, outline);
+
+  // 02 — Light fill.
+
+  chDrawPass(FILL_COLOR, 0);
+
+  // 03 — Black holes.
+
+  chDrawHoles();
+
+}
+
+function chCenterX(i) {
+
+  return chOffsetX + (i + 0.5) * chCell;
+
+}
+
+function chCenterY(j) {
+
+  return chOffsetY + (j + 0.5) * chCell;
+
+}
+
+function chDrawPass(col, extra) {
+
+  strokeCap(ROUND);
+
+  // Connections.
+
+  stroke(col);
+
+  for (var j = 0; j < chRows; j++) {
+
+    for (var i = 0; i < chCols; i++) {
+
+      if (!chVisible(i, j)) continue;
+
+      // Right and down neighbours.
+
+      chConnect(i, j, i + 1, j, extra);
+
+      chConnect(i, j, i, j + 1, extra);
+
+      // Diagonals, only when the cells
+      // between them are empty.
+
+      if (CONNECT_DIAGONALS) {
+
+        if (
+
+          !chVisible(i + 1, j) &&
+          !chVisible(i, j + 1)
+
+        ) {
+
+          chConnect(i, j, i + 1, j + 1, extra);
+
+        }
+
+        if (
+
+          !chVisible(i - 1, j) &&
+          !chVisible(i, j + 1)
+
+        ) {
+
+          chConnect(i, j, i - 1, j + 1, extra);
+
+        }
+
+      }
+
+    }
+
+  }
+
+  // Nodes.
+
+  noStroke();
+
+  fill(col);
+
+  for (var j = 0; j < chRows; j++) {
+
+    for (var i = 0; i < chCols; i++) {
+
+      if (!chVisible(i, j)) continue;
+
+      var s = chStrength[j][i];
+
+      var d = chCell * NODE_SIZE * s + extra * s;
+
+      ellipse(chCenterX(i), chCenterY(j), d, d);
+
+    }
+
+  }
+
+}
+
+function chConnect(i1, j1, i2, j2, extra) {
+
+  if (!chVisible(i2, j2)) return;
+
+  var s = Math.min(
+
+    chStrength[j1][i1],
+
+    chStrength[j2][i2]
+
+  );
 
   strokeWeight(
 
-    Math.max(0.4, unit * LINE_WEIGHT)
+    Math.max(0.5, chCell * NODE_SIZE * s + extra * s)
 
   );
 
-  for (var j = 0; j < rgPaths.length; j++) {
+  line(
 
-    var path = rgPaths[j];
+    chCenterX(i1), chCenterY(j1),
 
-    beginShape();
+    chCenterX(i2), chCenterY(j2)
 
-    for (var i = 0; i < path.length; i++) {
+  );
 
-      vertex(
+}
 
-        path[i].x,
+function chDrawHoles() {
 
-        path[i].y
+  noStroke();
 
-      );
+  fill(HOLE_COLOR);
+
+  for (var j = 0; j < chRows; j++) {
+
+    for (var i = 0; i < chCols; i++) {
+
+      if (!chVisible(i, j)) continue;
+
+      var s = chStrength[j][i];
+
+      var variation =
+
+        1 - HOLE_VARIATION * chHash(i, j);
+
+      var d = chCell * HOLE_SIZE * variation * s;
+
+      ellipse(chCenterX(i), chCenterY(j), d, d);
 
     }
-
-    endShape(CLOSE);
 
   }
 
 }
 
 // =========================================
-// SAMPLE A PATH
+// NEW PATTERN
 // =========================================
 
-function rgSamplePath(path, phase) {
+function keyPressed() {
 
-  phase = ((phase % 1) + 1) % 1;
+  // R = restart the time, N = new random pattern.
 
-  var u = phase * path.length;
+  if (key === "r" || key === "R") {
 
-  var a = Math.floor(u);
+    chTime = 0;
 
-  var b = (a + 1) % path.length;
+  }
 
-  var f = u - a;
+  if (key === "n" || key === "N") {
 
-  return {
-
-    x: rgMix(path[a].x, path[b].x, f),
-
-    y: rgMix(path[a].y, path[b].y, f)
-
-  };
-
-}
-
-// =========================================
-// CONTINUOUS CIRCULATION
-// =========================================
-
-function rgDrawCircles() {
-
-  var unit = Math.min(width, height);
-
-  var diameter = unit * CIRCLE_SIZE;
-
-  fill(255);
-
-  stroke(0);
-
-  strokeWeight(
-
-    Math.max(0.8, unit * CIRCLE_STROKE)
-
-  );
-
-  for (
-
-    var j = 0;
-
-    j < PATH_COUNT;
-
-    j += NODE_PATH_INTERVAL
-
-  ) {
-
-    var path = rgPaths[j];
-
-    var direction =
-
-      Math.floor(j / NODE_PATH_INTERVAL)
-
-      % 2 === 0 ? 1 : -1;
-
-    for (var i = 0; i < POINTS_PER_PATH; i++) {
-
-      var phase =
-
-        i / POINTS_PER_PATH +
-
-        rgTravel * direction +
-
-        j * 0.023;
-
-      var p = rgSamplePath(path, phase);
-
-      ellipse(
-
-        p.x,
-
-        p.y,
-
-        diameter,
-
-        diameter
-
-      );
-
-    }
+    noiseSeed(Math.floor(Math.random() * 100000));
 
   }
 
@@ -754,20 +532,23 @@ function rgDrawCircles() {
 // UTILITIES
 // =========================================
 
-function rgMix(a, b, t) {
+function chMix(a, b, t) {
 
   return a + (b - a) * t;
 
 }
 
-function rgClamp(x, a, b) {
+function chClamp(x, a, b) {
 
-  return Math.max(
-
-    a,
-
-    Math.min(b, x)
-
-  );
+  return Math.max(a, Math.min(b, x));
 
 }
+
+function chEase(t) {
+
+  t = chClamp(t, 0, 1);
+
+  return t * t * (3 - 2 * t);
+
+}
+// Silas
