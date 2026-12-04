@@ -1,3 +1,4 @@
+
 // REACTIVE SIGNS 2026
 // INTERDEPENDENCE
 // ERROR & CORRECTION
@@ -12,26 +13,25 @@
 // VISUAL SETTINGS
 // =========================================
 
-var FILL_WIDTH = 0.93;
-var FILL_HEIGHT = 0.95;
+var FILL_WIDTH = 0.985;
+var FILL_HEIGHT = 0.985;
 
-var LAYER_COUNT = 9;
-var NODES_PER_LAYER = 12;
+var LAYER_COUNT = 5;
+var NODES_PER_LAYER = 8;
 
-var STRING_COUNT = 3;
-var STRING_WEIGHT = 0.00085;
-var STRING_SPREAD = 0.0035;
+// One single line between the points.
+var STRING_WEIGHT = 0.0022;
 
 var CIRCLE_SIZE = 0.019;
-var CIRCLE_STROKE = 0.0016;
+var CIRCLE_STROKE = 0.0022;
 
 var PATH_RESOLUTION = 240;
 
 // Connections between layers
 
 var CROSS_CONNECTIONS = true;
-var CONNECTION_COUNT = 3;
-var CONNECTION_WEIGHT = 0.0007;
+var CONNECTION_COUNT = 1;
+var CONNECTION_WEIGHT = 0.0014;
 
 // =========================================
 // MOVEMENT SETTINGS
@@ -46,7 +46,13 @@ var MEMORY_SPEED = 14.0;
 
 var ERROR_DEFORMATION = 0.65;
 
-var SHAPE_RANGE = 5.0;
+// Number of geometrical configurations.
+// 0-5 are the original shapes, 6-13 are new.
+var SHAPE_COUNT = 14;
+
+// How many shapes the vertical cursor
+// position can shift the selection by.
+var VERTICAL_SHAPE_RANGE = 5.0;
 
 // =========================================
 // LEARNING SETTINGS
@@ -72,6 +78,10 @@ var bpLastTime = 0;
 
 var bpTarget = 0;
 var bpInput = 0;
+
+// Vertical cursor position, 0 = top, 1 = bottom.
+var bpTargetY = 0.5;
+var bpInputY = 0.5;
 
 var bpWeights = [];
 var bpBiases = [];
@@ -109,10 +119,7 @@ function setup() {
 
   bpLastTime = millis();
 
-  noSmooth();
-  pixelDensity(1);
 }
-
 
 // =========================================
 // MAIN LOOP
@@ -239,6 +246,7 @@ function windowResized() {
 function bpInteraction(dt) {
 
   var x = mouseX / width;
+  var y = mouseY / height;
 
   // Poster tracking compatibility.
 
@@ -246,20 +254,32 @@ function bpInteraction(dt) {
 
     typeof poster !== "undefined" &&
     poster &&
-    poster.posNormal &&
-    Number.isFinite(poster.posNormal.x)
+    poster.posNormal
 
   ) {
 
-    x = poster.posNormal.x;
+    if (Number.isFinite(poster.posNormal.x)) {
+
+      x = poster.posNormal.x;
+
+    }
+
+    if (Number.isFinite(poster.posNormal.y)) {
+
+      y = poster.posNormal.y;
+
+    }
 
   }
 
   if (!Number.isFinite(x)) return;
+  if (!Number.isFinite(y)) y = 0.5;
 
   x = bpClamp(x, 0, 1);
+  y = bpClamp(y, 0, 1);
 
   bpTarget = x * 2 - 1;
+  bpTargetY = y;
 
   // Smooth the incoming information.
 
@@ -270,6 +290,10 @@ function bpInteraction(dt) {
   bpInput +=
 
     (bpTarget - bpInput) * blend;
+
+  bpInputY +=
+
+    (bpTargetY - bpInputY) * blend;
 
 }
 
@@ -397,12 +421,26 @@ function bpUpdateGeometry(dt) {
 
     1 - Math.exp(-dt * MEMORY_SPEED);
 
+  var maxShape = SHAPE_COUNT - 1;
+
   // The viewer's position determines
   // the desired spatial organization.
+  // Horizontal movement walks through the
+  // sequence of shapes, vertical movement
+  // shifts the selection further
+  // (top = lower shapes, bottom = higher shapes).
 
-  var targetShape =
+  var horizontal =
 
-    (bpInput + 1) * 0.5 * SHAPE_RANGE;
+    (bpInput + 1) * 0.5 *
+
+    (maxShape - VERTICAL_SHAPE_RANGE);
+
+  var vertical =
+
+    bpInputY * VERTICAL_SHAPE_RANGE;
+
+  var targetShape = horizontal + vertical;
 
   bpStates[0] +=
 
@@ -440,7 +478,7 @@ function bpUpdateGeometry(dt) {
 }
 
 // =========================================
-// SIX GEOMETRICAL CONFIGURATIONS
+// GEOMETRICAL CONFIGURATIONS (14)
 // =========================================
 
 function bpGeometry(k, t, j) {
@@ -529,13 +567,124 @@ function bpGeometry(k, t, j) {
 
   // 06 — ASYMMETRICAL ORBITS
 
-  else {
+  else if (k === 5) {
 
     var r = 1 - v * 0.55;
 
     x = 0.32 * r * c + q * 0.14;
 
     y = 0.34 * r * s + q * 0.14;
+
+  }
+
+  // 07 — FIGURE EIGHT
+  // Lemniscate that opens up across layers.
+
+  else if (k === 6) {
+
+    x = 0.46 * s;
+
+    y = (0.10 + 0.14 * v) * Math.sin(2 * t);
+
+  }
+
+  // 08 — TREFOIL
+  // Three-petal rose, nested.
+
+  else if (k === 7) {
+
+    var rose = (0.55 + 0.45 * Math.cos(3 * t)) *
+
+      (0.45 + 0.55 * v);
+
+    x = 0.46 * rose * c;
+
+    y = 0.46 * rose * s;
+
+  }
+
+  // 09 — SQUARE FIELD
+  // Superellipse, rotating slightly per layer.
+
+  else if (k === 8) {
+
+    var sx = Math.sign(c) * Math.pow(Math.abs(c), 0.45);
+    var sy = Math.sign(s) * Math.pow(Math.abs(s), 0.45);
+
+    var rot = q * 0.35;
+
+    var size = 0.50 - 0.18 * (1 - v);
+
+    x = size * (sx * Math.cos(rot) - sy * Math.sin(rot));
+
+    y = size * (sx * Math.sin(rot) + sy * Math.cos(rot));
+
+  }
+
+  // 10 — LISSAJOUS
+  // Phase-shifted resonance.
+
+  else if (k === 9) {
+
+    x = 0.46 * Math.sin(2 * t + q * 0.7);
+
+    y = 0.46 * Math.sin(3 * t);
+
+  }
+
+  // 11 — WAVE PLANES
+  // Horizontal planes carrying a standing wave.
+
+  else if (k === 10) {
+
+    x = 0.46 * c;
+
+    y = q * 0.36 +
+
+      0.07 * Math.sin(3 * t + q * 2.2);
+
+  }
+
+  // 12 — ASTROID
+  // Four-pointed star, shrinking inwards.
+
+  else if (k === 11) {
+
+    var shrink = 1 - v * 0.55;
+
+    x = 0.46 * shrink * c * c * c;
+
+    y = 0.46 * shrink * s * s * s;
+
+  }
+
+  // 13 — HYPOTROCHOID
+  // Looping rosette, twisted per layer.
+
+  else if (k === 12) {
+
+    var hx = 0.33 * c + 0.13 * Math.cos(4 * t);
+
+    var hy = 0.33 * s - 0.13 * Math.sin(4 * t);
+
+    var twist = q * 0.45;
+
+    x = hx * Math.cos(twist) - hy * Math.sin(twist);
+
+    y = hx * Math.sin(twist) + hy * Math.cos(twist);
+
+  }
+
+  // 14 — CARDIOID
+  // Heart-like curve, nested.
+
+  else {
+
+    var scale = 0.5 + 0.5 * v;
+
+    x = scale * (0.20 * (2 * c - Math.cos(2 * t)) + 0.19);
+
+    y = scale * 0.20 * (2 * s - Math.sin(2 * t));
 
   }
 
@@ -549,11 +698,13 @@ function bpGeometry(k, t, j) {
 
 function bpPoint(t, j) {
 
-  var state = bpClamp(bpStates[j], 0, 5);
+  var maxShape = SHAPE_COUNT - 1;
+
+  var state = bpClamp(bpStates[j], 0, maxShape);
 
   var a = Math.floor(state);
 
-  var b = Math.min(5, a + 1);
+  var b = Math.min(maxShape, a + 1);
 
   var blend = bpEase(state - a);
 
@@ -631,20 +782,26 @@ function bpGeneratePaths() {
 
   }
 
-  // Keep a stable composition.
-  // Only reduce scale when necessary.
+  // Scale each axis independently so the
+  // composition always fills the frame.
+  // The circle radius is reserved as margin
+  // so the outermost nodes are not cut off.
+
+  var unit = Math.min(width, height);
+
+  var margin = unit * CIRCLE_SIZE;
 
   var sx =
 
-    width * FILL_WIDTH /
+    Math.max(1, width * FILL_WIDTH - margin) /
 
-    Math.max(1, maxX * 2);
+    Math.max(0.0001, maxX * 2);
 
   var sy =
 
-    height * FILL_HEIGHT /
+    Math.max(1, height * FILL_HEIGHT - margin) /
 
-    Math.max(1, maxY * 2);
+    Math.max(0.0001, maxY * 2);
 
   for (var j = 0; j < bpPaths.length; j++) {
 
@@ -811,7 +968,7 @@ function bpGenerateNodes() {
 }
 
 // =========================================
-// DRAW FINE OPTICAL STRINGS
+// DRAW SINGLE OPTICAL LINES
 // =========================================
 
 function bpDrawStrings() {
@@ -824,83 +981,26 @@ function bpDrawStrings() {
 
   strokeWeight(
 
-    Math.max(0.4, unit * STRING_WEIGHT)
+    Math.max(0.5, unit * STRING_WEIGHT)
 
   );
 
+  // One continuous closed line per layer,
+  // running through all of its points.
+
   for (var j = 0; j < LAYER_COUNT; j++) {
 
-    var row = bpNodes[j];
+    var path = bpPaths[j];
 
-    for (var i = 0; i < row.length; i++) {
+    beginShape();
 
-      var start = row[i].phase;
+    for (var i = 0; i < path.length; i++) {
 
-      var end = start + 1 / NODES_PER_LAYER;
-
-      for (var f = 0; f < STRING_COUNT; f++) {
-
-        var offset =
-
-          f - (STRING_COUNT - 1) * 0.5;
-
-        beginShape();
-
-        for (var k = 0; k <= 24; k++) {
-
-          var t = k / 24;
-
-          var phase = bpMix(start, end, t);
-
-          var p = bpSample(j, phase);
-
-          var next = bpSample(j, phase + 0.001);
-
-          var dx = next.x - p.x;
-
-          var dy = next.y - p.y;
-
-          var length = Math.max(
-
-            0.00001,
-
-            Math.hypot(dx, dy)
-
-          );
-
-          // Error influences string tension.
-
-          var tension = 1 +
-
-            Math.abs(bpVisualErrors[j]) * 3;
-
-          var spread =
-
-            offset *
-
-            unit *
-
-            STRING_SPREAD *
-
-            Math.sin(t * Math.PI) *
-
-            tension;
-
-          vertex(
-
-            p.x - dy / length * spread,
-
-            p.y + dx / length * spread
-
-          );
-
-        }
-
-        endShape();
-
-      }
+      vertex(path[i].x, path[i].y);
 
     }
+
+    endShape(CLOSE);
 
   }
 
@@ -980,7 +1080,7 @@ function bpDrawCircles() {
 
   var diameter = unit * CIRCLE_SIZE;
 
-  fill(255);
+  fill(0);
 
   stroke(0);
 
@@ -1051,3 +1151,4 @@ function bpEase(t) {
   return t * t * (3 - 2 * t);
 
 }
+// Silas
