@@ -2,13 +2,19 @@
 // Inspired by the video "depth of field effect.mp4" (it is not played, only
 // used as a mood): a slow grey liquid with soft folds, thin bright creases
 // where the light catches, and flat drops floating on top. Here it is all
-// made of points: about 100 000 of them form the surface of the liquid, seen
-// slightly from above, so the top is far away and the bottom is near.
+// made of points, set out as a halftone: a regular grid of round dots like a
+// print, where the size of each dot is its brightness. The grid lies on the
+// surface of the liquid, seen slightly from above, so the top is far away and
+// the bottom is near, and the dots flow with the folds like a living texture.
+// Roots grow through it: from the floating drops and from your steps, thin
+// paths where the dots swell and light up, brightest at the growing tips,
+// with light flowing outward along them. Old roots sink back into the texture.
 // A depth of field keeps a band of the liquid sharp; in front of and behind
 // it the points open up into soft blurred discs (bokeh).
 // Everything moves on the graphics card (WebGL), so it runs smoothly: the
 // computer only sends a few numbers each frame.
-// (The ground-and-mushrooms version is saved as "sketch before liquid.js".)
+// (The ground-and-mushrooms version is saved as "sketch before liquid.js",
+//  the loose point cloud without halftone as "sketch before halftone.js".)
 //
 // Made for the RealSense above the room (poster.blobs); without the camera the
 // mouse is one person.
@@ -21,13 +27,14 @@
 
 // ── settings ──
 // the liquid
-const POINTS = 90000;         // points on the surface (more = denser, heavier)
-const POINT_SIZE = 2.2;       // size of a sharp point (px)
-const BRIGHTNESS = 1.5;       // overall brightness of the points
-const FOLD_SIZE = 320;        // size of the folds (px); bigger = calmer, wider folds
-const FOLD_HEIGHT = 55;       // how deep the folds are (px)
-const FLOW = 0.05;            // how fast the folds change
-const THICKNESS = 10;         // how much the points scatter above and below the surface (px)
+const HT_CELL = 4.5;          // halftone: distance between the dots (px); smaller = finer, heavier
+const BRIGHTNESS = 1.0;       // overall brightness (bigger dots)
+const FOLD_SIZE = 430;        // size of the folds (px); bigger = calmer, wider folds
+const FOLD_HEIGHT = 65;       // how deep the folds are (px)
+const FLOW = 0.018;           // how fast the folds change (thick liquid: slow)
+const OOZE = 9;               // how fast the whole liquid slowly creeps downward (px per second)
+const THICK = 0.85;           // 0..1: how thick it is (smooths away the small ripples)
+const DIP_LAG = 0.015;        // how slowly the dip follows a person (smaller = heavier)
 // camera and depth of field
 const TILT = 0.38;            // how far the liquid is tilted back (radians)
 const LOOK = 0.14;            // how much it turns when you walk left/right/up/down
@@ -37,22 +44,29 @@ const DOF_MAX = 13;           // largest blur (px)
 const FOCUS_EASE = 0.025;     // how softly the focus follows a person
 // drops floating on the liquid
 const DROPS = 7;              // at most 8
-const DROP_POINTS = 1800;     // points per drop
 const DROP_MIN = 22, DROP_MAX = 48; // drop size (px)
-const DRIFT = 9;              // how fast the drops drift (px per second)
+const DRIFT = 4;              // how fast the drops drift (px per second)
 const PUSH_R = 150;           // how near a person must be to push drops away (px)
-const PUSH = 60;              // how strongly
+const PUSH = 35;              // how strongly
 // rings and the dip under a person
 const RING_STEP = 45;         // a new ring every this many px you walk
-const RING_HEIGHT = 16;       // height of a ring (px)
-const RING_SPEED = 110;       // how fast rings spread (px per second)
-const RING_WAVE = 38;         // wavelength of a ring (px)
-const RING_FADE = 0.45;       // how fast rings die out
+const RING_HEIGHT = 13;       // height of a ring (px)
+const RING_SPEED = 38;        // how fast rings spread (px per second)
+const RING_WAVE = 75;         // wavelength of a ring (px)
+const RING_FADE = 0.8;        // how fast rings die out (thick liquid swallows them)
 const DRIP_EVERY = 4;         // seconds between small rings from nowhere (0 = none)
-const DIP = 22;               // how deep the liquid sinks under a person (px)
-const DIP_R = 70;             // how wide that dip is (px)
+const DIP = 30;               // how deep the liquid sinks under a person (px)
+const DIP_R = 95;             // how wide that dip is (px)
+// roots growing through the halftone
+const ROOT_CELL = 5;          // grid the roots grow on (px)
+const ROOT_TIPS = 70;         // growing root tips at most
+const ROOT_SPEED = 22;        // cells per second
+const ROOT_BRANCH = 0.02;     // chance per step to branch
+const ROOT_FROM_DROPS = 0.5;  // new roots per second from each drop
+const ROOT_FADE = 0.9993;     // how slowly old roots fade (closer to 1 = slower)
+const ROOT_PULSE = 3;         // speed of the light flowing along the roots
 // breath
-const BREATH_RATE = 0.12;     // breaths per second
+const BREATH_RATE = 0.07;     // breaths per second
 const BREATH_AMT = 0.18;      // how much the folds rise with each breath
 const VIGNETTE = 0.75;        // how dark the edges are
 // presence
@@ -74,6 +88,7 @@ const dipU = new Float32Array(4 * 3);    // x, y, depth
 const dropA = new Float32Array(8 * 4);   // x, y, size, rotation
 const dropB = new Float32Array(8 * 4);   // stretch, seed, fade, -
 let vignette = null;
+let rootTex = null, rC = 0, rR = 0, RF, GF, LF, rootBuf, rootTips = [], rootBox = [0, 0, 1, 1];
 
 function setup() {
   createPosterCanvas();
@@ -100,6 +115,8 @@ function build() {
 
 function restart() {
   rings.fill(0);
+  if (RF) { RF.fill(0); GF.fill(0); LF.fill(0); }
+  rootTips = [];
   trails = [];
   drops = [];
   for (let i = 0; i < Math.min(8, DROPS); i++) {
@@ -161,6 +178,7 @@ function updateRings(now, dt) {
     best.seen = now;
     if (Math.sqrt(bd) > RING_STEP * U && awake > 0.2) {
       addRing(p.x, p.y, RING_HEIGHT * U * awake);
+      for (let k = 0; k < 2; k++) addRoot(p.x, p.y, random(TWO_PI), 0);   // your steps take root
       best.x = p.x; best.y = p.y;
     }
   }
@@ -194,7 +212,7 @@ function updateDrops(dt) {
         tx += (dx / dd) * f; ty += (dy / dd) * f;
       }
     }
-    const k = Math.min(1, dt * 1.2);
+    const k = Math.min(1, dt * 0.35);   // thick: drops are slow to speed up and to stop
     d.vx += (tx - d.vx) * k; d.vy += (ty - d.vy) * k;
     d.x += d.vx * dt; d.y += d.vy * dt;
     d.rot += d.spin * dt;
@@ -210,13 +228,13 @@ function updateDrops(dt) {
 
 const VERT = `
 precision highp float;
-attribute vec2 aA;      // surface: position from the centre / drop: angle, distance
-attribute vec3 aB;      // random numbers: thickness, size, brightness
-attribute float aK;     // -1 = surface, 0..7 = drop number
+attribute vec2 aA;      // the dot's place in the halftone grid, from the centre
 uniform vec2 uRes;
-uniform float uPd, uU, uTime, uAmp, uFold, uFlow, uThick, uCam;
+uniform float uPd, uU, uTime, uAmp, uFold, uFlow, uCell, uCam, uRootPulse, uOoze, uThick;
+uniform sampler2D uRoot;
+uniform vec4 uRootBox;   // where the root grid lies (x, y, width, height)
 uniform vec2 uTilt;
-uniform float uFocus, uDof, uDofMax, uSize, uGain, uLevel;
+uniform float uFocus, uDof, uDofMax, uGain, uLevel;
 uniform vec4 uRing[8];
 uniform vec4 uRingP;    // speed, wave number, width, fade
 uniform vec3 uDip[4];
@@ -275,13 +293,18 @@ float snoise(vec3 v) {
 
 // the liquid: slow warped folds with thin sharp creases on top
 float folds(vec2 p) {
-  vec2 q = p / (uU * uFold);
+  // the whole liquid creeps slowly downward, the upper layer a little faster
+  // than the lower one, so the folds stretch and drag like honey
+  vec2 q = (p - vec2(0.0, uTime * uOoze * uU)) / (uU * uFold);
+  vec2 q2 = (p - vec2(0.0, uTime * uOoze * 1.6 * uU)) / (uU * uFold);
   float t = uTime * uFlow;
-  vec2 w = vec2(snoise(vec3(q * 0.5, t * 0.7)), snoise(vec3(q * 0.5 + vec2(5.2, 1.3), t * 0.7)));
-  float h = snoise(vec3(q + w * 0.9, t));
-  h += 0.35 * snoise(vec3(q * 2.3 - w * 0.6, t * 1.4 + 4.0));
-  float crease = 1.0 - abs(snoise(vec3(q * 0.8 + w * 0.5, t * 0.8 + 9.0)));
-  return (h * 0.7 + pow(crease, 5.0) * 0.7) * uAmp * uU;
+  vec2 w = vec2(snoise(vec3(q * 0.4, t * 0.6)), snoise(vec3(q * 0.4 + vec2(5.2, 1.3), t * 0.6)));
+  w.y *= 1.6;                                            // pulled long in the direction it flows
+  float h = snoise(vec3(q + w * 1.1, t));
+  h += 0.35 * (1.0 - uThick) * snoise(vec3(q2 * 2.3 - w * 0.6, t * 1.4 + 4.0));
+  float crease = 1.0 - abs(snoise(vec3(q2 * 0.7 + w * 0.6, t * 0.8 + 9.0)));
+  // thick: broad round swells, with soft (not sharp) glossy ridges
+  return (h * 0.8 + pow(crease, mix(5.0, 2.5, uThick)) * 0.55) * uAmp * uU;
 }
 
 float height(vec2 p) {
@@ -308,23 +331,7 @@ float height(vec2 p) {
 
 void main() {
   vec2 C = uRes * 0.5;
-  vec2 p;
-  float drop = 0.0, fade = 1.0;
-  if (aK < 0.0) {
-    p = C + aA;
-  } else {
-    int k = int(aK + 0.5);
-    vec4 A = uDropA[k];
-    vec4 B = uDropB[k];
-    float ang = aA.x;
-    float edge = 1.0 + 0.4 * snoise(vec3(cos(ang) + B.y, sin(ang) + B.y, uTime * 0.04));
-    float r = A.z * uU * edge * sqrt(aA.y);
-    vec2 l = vec2(cos(ang) * B.x, sin(ang) / B.x) * r;
-    float cr = cos(A.w), sr = sin(A.w);
-    p = A.xy + vec2(l.x * cr - l.y * sr, l.x * sr + l.y * cr);
-    drop = 1.0;
-    fade = B.z;
-  }
+  vec2 p = C + aA;
 
   // the slope of the liquid, for the light
   float e = 3.0 * uU;
@@ -335,11 +342,32 @@ void main() {
   vec3 L = normalize(vec3(-0.45, -0.75, 0.65));          // light from the upper left
   float dif = max(dot(n, L), 0.0);
   float spec = pow(max(dot(n, normalize(L + vec3(0.0, 0.0, 1.0))), 0.0), 36.0);
-  float bright = mix(0.07 + 0.55 * dif + 1.4 * spec, 0.6 + 0.3 * dif + 0.5 * spec, drop);
-  bright *= 0.7 + 0.6 * aB.z;
+  float tone = 0.03 + 0.42 * dif + 1.1 * spec;
+
+  // drops: flat lighter shapes floating on top
+  float dm = 0.0;
+  for (int i = 0; i < 8; i++) {
+    vec4 A = uDropA[i];
+    vec4 B = uDropB[i];
+    if (B.z <= 0.0) continue;
+    vec2 d = p - A.xy;
+    float cr = cos(A.w), sr = sin(A.w);
+    vec2 l = vec2(d.x * cr + d.y * sr, -d.x * sr + d.y * cr);
+    l = vec2(l.x / B.x, l.y * B.x);
+    float ang = atan(l.y, l.x);
+    float R = A.z * uU * (1.0 + 0.22 * sin(ang * 3.0 + B.y) + 0.12 * sin(ang * 5.0 - uTime * 0.1 + B.y * 2.0));
+    dm = max(dm, (1.0 - smoothstep(R * 0.9, R, length(l))) * B.z);
+  }
+  tone = mix(tone, 0.6 + 0.25 * dif, dm);
+
+  // roots: strength (r), glow of the growing tip (g), and how far along the root (b)
+  vec4 rt = texture2D(uRoot, (p - uRootBox.xy) / uRootBox.zw);
+  float wave = 0.5 + 0.5 * sin(rt.b * 6.2832 - uTime * uRootPulse);
+  tone += rt.r * (0.3 + 0.45 * wave) + rt.g * 0.6;
+  tone = clamp(tone * uGain, 0.0, 1.0) * uLevel;
 
   // into 3D: lift, tilt back, turn, then perspective
-  vec3 P = vec3(p - C, h + (drop > 0.5 ? 2.0 * uU : (aB.x - 0.5) * uThick * uU));
+  vec3 P = vec3(p - C, h);
   float ca = cos(uTilt.x), sa = sin(uTilt.x);
   P = vec3(P.x, P.y * ca - P.z * sa, P.y * sa + P.z * ca);
   float cb = cos(uTilt.y), sb = sin(uTilt.y);
@@ -348,15 +376,15 @@ void main() {
   vec2 sp = C + P.xy * s;
   gl_Position = vec4(sp.x / uRes.x * 2.0 - 1.0, 1.0 - sp.y / uRes.y * 2.0, 0.0, 1.0);
 
-  // depth of field: away from the focus the point opens into a soft disc,
-  // and gets fainter so the total light stays the same
+  // halftone: the dot's area is its brightness. Depth of field: away from the
+  // focus the dot opens into a soft disc and gets fainter
   float blur = min(uDofMax, abs(P.z - uFocus) * uDof);
-  float base = uSize * (0.7 + 0.6 * aB.y) * (1.0 + 0.3 * drop);
-  float size = (base + blur) * uU * s * uPd;
-  gl_PointSize = max(1.0, size);
-  float ratio = base / (base + blur);
-  vA = bright * uGain * uLevel * fade * ratio * ratio * min(1.0, size * size);
-  vSoft = mix(0.35, 1.0, clamp(blur / 3.0, 0.0, 1.0));
+  float dotS = uCell * uU * s * sqrt(tone) * uPd;
+  float size = dotS + blur * uU * s * 0.7 * uPd;
+  gl_PointSize = tone < 0.004 ? 0.0 : max(1.0, size);
+  float ratio = dotS / max(size, 0.001);
+  vA = tone < 0.004 ? 0.0 : ratio * ratio * min(1.0, size * size);
+  vSoft = mix(0.15, 1.0, clamp(blur / 3.0, 0.0, 1.0));
 }`;
 
 const FRAG = `
@@ -388,50 +416,38 @@ function initGL() {
   gl.linkProgram(prog);
   if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error('Team 8 program: ' + gl.getProgramInfoLog(prog));
   gl.useProgram(prog);
-  for (const n of ['aA', 'aB', 'aK']) loc[n] = gl.getAttribLocation(prog, n);
-  for (const n of ['uRes', 'uPd', 'uU', 'uTime', 'uAmp', 'uFold', 'uFlow', 'uThick', 'uCam', 'uTilt',
-    'uFocus', 'uDof', 'uDofMax', 'uSize', 'uGain', 'uLevel', 'uRing', 'uRingP', 'uDip', 'uDipR', 'uDropA', 'uDropB']) {
+  loc.aA = gl.getAttribLocation(prog, 'aA');
+  for (const n of ['uRes', 'uPd', 'uU', 'uTime', 'uAmp', 'uFold', 'uFlow', 'uOoze', 'uThick', 'uCell', 'uCam', 'uTilt', 'uRootPulse', 'uRoot', 'uRootBox',
+    'uFocus', 'uDof', 'uDofMax', 'uGain', 'uLevel', 'uRing', 'uRingP', 'uDip', 'uDipR', 'uDropA', 'uDropB']) {
     loc[n] = gl.getUniformLocation(prog, n);
   }
   buf = gl.createBuffer();
+  rootTex = gl.createTexture();
+  if (!gl.getParameter(gl.MAX_VERTEX_TEXTURE_IMAGE_UNITS)) console.warn('Team 8: this graphics card cannot show the roots');
   gl.disable(gl.DEPTH_TEST);
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.ONE, gl.ONE);          // points add up their light
 }
 
-// all points, made once: 6 numbers each
+// the halftone grid, made once: rows of dots, every other row shifted half a step
 function buildPoints() {
   const hw = width * 0.68, hh = height * 0.7;            // a bit bigger than the poster, so no edge shows
-  const step = Math.sqrt((4 * hw * hh) / POINTS);
-  const nx = Math.ceil((2 * hw) / step), ny = Math.ceil((2 * hh) / step);
-  const nd = Math.min(8, DROPS) * DROP_POINTS;
-  const data = new Float32Array((nx * ny + nd) * 6);
+  const step = HT_CELL * U, rowH = step * 0.866;
+  const nx = Math.ceil((2 * hw) / step), ny = Math.ceil((2 * hh) / rowH);
+  const data = new Float32Array(nx * ny * 2);
   let o = 0;
   for (let j = 0; j < ny; j++) {
     for (let i = 0; i < nx; i++) {
-      data[o++] = -hw + (i + Math.random()) * step;      // scattered inside its cell: a cloud, not a grid
-      data[o++] = -hh + (j + Math.random()) * step;
-      data[o++] = Math.random(); data[o++] = Math.random(); data[o++] = Math.random();
-      data[o++] = -1;
+      data[o++] = -hw + (i + (j % 2 ? 0.5 : 0)) * step;
+      data[o++] = -hh + j * rowH;
     }
   }
-  for (let k = 0; k < Math.min(8, DROPS); k++) {
-    for (let i = 0; i < DROP_POINTS; i++) {
-      data[o++] = Math.random() * TWO_PI;
-      data[o++] = i % 3 === 0 ? 0.85 + Math.random() * 0.15 : Math.random();  // extra points on the rim
-      data[o++] = Math.random(); data[o++] = Math.random(); data[o++] = Math.random();
-      data[o++] = k;
-    }
-  }
-  nPoints = o / 6;
+  nPoints = o / 2;
   gl.bindBuffer(gl.ARRAY_BUFFER, buf);
   gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
   gl.enableVertexAttribArray(loc.aA);
-  gl.vertexAttribPointer(loc.aA, 2, gl.FLOAT, false, 24, 0);
-  gl.enableVertexAttribArray(loc.aB);
-  gl.vertexAttribPointer(loc.aB, 3, gl.FLOAT, false, 24, 8);
-  gl.enableVertexAttribArray(loc.aK);
-  gl.vertexAttribPointer(loc.aK, 1, gl.FLOAT, false, 24, 20);
+  gl.vertexAttribPointer(loc.aA, 2, gl.FLOAT, false, 8, 0);
+  buildRoots(hw, hh);
 }
 
 function renderGL(b) {
@@ -445,13 +461,19 @@ function renderGL(b) {
   gl.uniform1f(loc.uAmp, FOLD_HEIGHT * (1 + BREATH_AMT * b));
   gl.uniform1f(loc.uFold, FOLD_SIZE);
   gl.uniform1f(loc.uFlow, FLOW);
-  gl.uniform1f(loc.uThick, THICKNESS);
+  gl.uniform1f(loc.uOoze, OOZE);
+  gl.uniform1f(loc.uThick, THICK);
+  gl.uniform1f(loc.uCell, HT_CELL);
+  gl.uniform1f(loc.uRootPulse, ROOT_PULSE);
+  gl.uniform4f(loc.uRootBox, rootBox[0], rootBox[1], rootBox[2], rootBox[3]);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, rootTex);
+  gl.uniform1i(loc.uRoot, 0);
   gl.uniform1f(loc.uCam, CAMERA * height);
   gl.uniform2f(loc.uTilt, TILT + py * LOOK, -px * LOOK);
   gl.uniform1f(loc.uFocus, focus);
   gl.uniform1f(loc.uDof, DOF);
   gl.uniform1f(loc.uDofMax, DOF_MAX);
-  gl.uniform1f(loc.uSize, POINT_SIZE);
   gl.uniform1f(loc.uGain, BRIGHTNESS * (1 + 0.08 * b));
   gl.uniform1f(loc.uLevel, lerp(REST_LEVEL, 1, awake));
   gl.uniform4fv(loc.uRing, rings);
@@ -493,11 +515,18 @@ function draw() {
 
   updateRings(now, run);
   updateDrops(run);
+  if (gl) updateRoots(run);
 
   // hand the changing numbers to the graphics card
-  dipU.fill(0);
-  for (let i = 0; i < Math.min(4, people.length); i++) {
-    dipU[i * 3] = people[i].x; dipU[i * 3 + 1] = people[i].y; dipU[i * 3 + 2] = DIP * U * awake;
+  // the dips trail behind people, slowly, and sink in and recover slowly
+  for (let i = 0; i < 4; i++) {
+    const p = people[i], o = i * 3;
+    if (p) {
+      if (dipU[o + 2] <= 0.01) { dipU[o] = p.x; dipU[o + 1] = p.y; }
+      dipU[o] += (p.x - dipU[o]) * DIP_LAG;
+      dipU[o + 1] += (p.y - dipU[o + 1]) * DIP_LAG;
+    }
+    dipU[o + 2] += ((p ? DIP * U * awake : 0) - dipU[o + 2]) * 0.01;
   }
   dropA.fill(0); dropB.fill(0);
   drops.forEach((d, i) => {
@@ -533,4 +562,76 @@ function draw() {
     ctx.font = `${12 * U + 4}px monospace`;
     ctx.fillText(`${frameRate().toFixed(0)} fps  points ${nPoints}  awake ${awake.toFixed(2)}`, 10, height - 10);
   }
+}
+
+// ─────────────────────────────────────────────
+// ROOTS — grown on a grid here, handed to the graphics card as a small image
+// (red = root, green = glowing tip, blue = how far along the root, for the flow)
+// ─────────────────────────────────────────────
+
+function buildRoots(hw, hh) {
+  const cs = ROOT_CELL * U;
+  rC = Math.ceil((2 * hw) / cs); rR = Math.ceil((2 * hh) / cs);
+  rootBox = [width / 2 - hw, height / 2 - hh, rC * cs, rR * cs];
+  RF = new Float32Array(rC * rR); GF = new Float32Array(rC * rR); LF = new Float32Array(rC * rR);
+  rootBuf = new Uint8Array(rC * rR * 4);
+  rootTips = [];
+  gl.bindTexture(gl.TEXTURE_2D, rootTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, rC, rR, 0, gl.RGBA, gl.UNSIGNED_BYTE, rootBuf);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+}
+
+// a new root tip at (x, y) on the liquid (poster px), heading a
+function addRoot(x, y, a, gen) {
+  if (!RF || rootTips.length >= ROOT_TIPS) return;
+  const cs = ROOT_CELL * U;
+  rootTips.push({ x: (x - rootBox[0]) / cs, y: (y - rootBox[1]) / cs, a, gen, L: 0, life: random(80, 260) / (gen + 1), acc: 0 });
+}
+
+function updateRoots(dt) {
+  // old roots fade, tips cool down
+  for (let i = 0; i < RF.length; i++) { RF[i] *= ROOT_FADE; GF[i] *= 0.95; }
+  // the drops keep sending out roots
+  if (awake > 0.2) {
+    for (const d of drops) {
+      if (Math.random() < ROOT_FROM_DROPS * dt) {
+        const a = random(TWO_PI);
+        addRoot(d.x + Math.cos(a) * d.R * U * 0.8, d.y + Math.sin(a) * d.R * U * 0.8, a, 0);
+      }
+    }
+  }
+  for (let i = rootTips.length - 1; i >= 0; i--) {
+    const r = rootTips[i];
+    r.acc += ROOT_SPEED * dt;
+    let dead = false;
+    while (r.acc >= 1 && !dead) {
+      r.acc -= 1;
+      r.a += (noise(r.x * 0.07, r.y * 0.07, r.gen * 2.3 + i * 0.013) - 0.5) * 0.45;
+      r.x += Math.cos(r.a) * 0.5; r.y += Math.sin(r.a) * 0.5;
+      r.L += 0.5; r.life -= 0.5;
+      const cx = Math.round(r.x), cy = Math.round(r.y);
+      if (cx < 0 || cy < 0 || cx >= rC || cy >= rR || r.life <= 0) { dead = true; break; }
+      const k = cy * rC + cx, v = 1 - r.gen * 0.2;
+      if (v > RF[k]) { RF[k] = v; LF[k] = r.L; }
+      GF[k] = 1;
+      if (Math.random() < ROOT_BRANCH && r.gen < 3) {
+        const cs = ROOT_CELL * U;
+        addRoot(rootBox[0] + r.x * cs, rootBox[1] + r.y * cs, r.a + (Math.random() < 0.5 ? -1 : 1) * random(0.4, 1.1), r.gen + 1);
+        if (rootTips.length) rootTips[rootTips.length - 1].L = r.L;
+      }
+    }
+    if (dead) rootTips.splice(i, 1);
+  }
+  // hand the grid to the graphics card
+  for (let i = 0, o = 0; i < RF.length; i++, o += 4) {
+    rootBuf[o] = RF[i] * 255;
+    rootBuf[o + 1] = GF[i] * 255;
+    rootBuf[o + 2] = ((LF[i] * 0.06) % 1) * 255;
+    rootBuf[o + 3] = 255;
+  }
+  gl.bindTexture(gl.TEXTURE_2D, rootTex);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, rC, rR, gl.RGBA, gl.UNSIGNED_BYTE, rootBuf);
 }

@@ -1,37 +1,33 @@
-// SEED GLOBE — Team 11 (made from Team 9, without the globe lines and the dot grids), black and white, in 3D
-// Team 3 (the network globe) and Team 5 (the filament burst) grown into one
-// thing: a dandelion clock.
-//   From Team 5: hundreds of fine filaments grow out of a bright core, wave
-//   on their own and bend like hair when someone walks past. Light pulses run
-//   out along them, and a few technical marks read out what is happening.
-//   From Team 3: every filament ends in an umbel, a small burst of curved
-//   spokes with a dot at each end, sitting on nested shells inside a thin wire
-//   globe that keeps changing shape (sphere, egg, disc, blob, peanut). The
-//   whole head takes on the globe's shape. Far things are dim, near ones bright.
-//   New: the umbels are seeds. Stand near them and they bloom (open up and
-//   light up). Walk through them fast and they blow off: they float up and
-//   away as little parachutes, turning slowly, until they leave the poster.
-//   The bald spots grow back from the core after a while.
-//   Some seeds land in the air and grow into a new, smaller dandelion: a
-//   little wire globe with its own filaments and umbels. Those can be blown
-//   too, so the seeds spread on from cluster to cluster. After a while a
-//   cluster withers and makes room for new ones.
-//   Hover over a single seed (or stand on it) and hold still: it swells, a
-//   ring fills up around it, and then it grows into a new dandelion right there.
-// Life cycle: the poster starts empty. Slowly the main head grows in from its
-//   core. After a while it gets old: it withers and lets part of its seeds go
-//   on the wind. The oldest small cluster drifts to the centre, swells, and the
-//   new main head grows out of it. With no small cluster around, the poster
-//   is empty for a moment and a new head grows from nothing.
+// SQUARE CLOUD — Team 1, black and white, in 3D, no lines
+// A cloud of small squares floating in the dark. They grow out of a bright core
+// along invisible paths and settle on nested shells, every square facing
+// outward, so the cloud reads as a body in space; it slowly changes shape
+// (sphere, egg, disc, blob, peanut). Some places carry a bigger tile, a little
+// grid of 2x2 or 3x3 squares. Far squares are dim, near ones bright. Light
+// pulses (small bright squares) travel out from the core to the tiles.
+//   Walking past sideways sweeps the squares along; walking fast shakes tiny
+//   squares (spores) loose. Some of them catch on and grow into a new, smaller
+//   cloud. Standing still close to the screen grows a new cloud out of the
+//   tile in front of you, at eye height. Old clouds fade.
+// Life cycle: the screen starts empty. Slowly the cloud grows in. After a
+//   while it gets old, lets a last swarm of squares go, and the oldest small
+//   cloud drifts to the centre and becomes the new main one.
+// (Earlier versions: "sketch before squares.js" with mushrooms, "sketch before
+//  mushrooms.js" with dandelions.)
 //
-// Made for the RealSense looking down from above (every person is tracked);
-// without the camera the mouse is one person.
-//   standing near    -> the seeds near you bloom, and a pulse runs out to them
-//   walking past     -> the filaments are swept along and spring back
-//   walking fast     -> you blow the seeds off
-//   moving at all    -> the globe changes shape faster, more pulses run
-//   forward (up)     -> it comes closer
-//   left / right     -> it turns to you
+// Set-up: a narrow, tall screen (about 2 m), people stand in front of it, the
+// RealSense looks down from above. So what counts is where you stand left to
+// right, and how close you are to the screen. Everything in the column of the
+// screen in front of you reacts to you, over its whole height.
+//   walking in front    -> a soft light column and a square on the floor line
+//                          follow you: the screen has seen you
+//   left / right        -> the cloud turns toward you; the squares in your
+//                          column light up and lean the way you walk
+//   walking fast        -> the squares in your column shake loose and drift away
+//   coming closer       -> the cloud comes toward you, your column glows brighter
+//   standing still,     -> the tile in front of you at eye height swells, a
+//   close to the screen    square fills up behind it, and it grows into a new cloud
+// Without the camera the mouse is one person: left/right as above, up = closer.
 // Keys:  R = restart   S = save PNG   F = show fps
 
 // ── settings ──
@@ -55,11 +51,11 @@ const BLOOM_R = 150;          // how close (px) a person must be to make seeds b
 const BLOW_SPEED = 4;         // walking speed (px per frame) from which seeds blow off
 const BLOW = 0.2;             // how easily they blow off (0..1)
 // flying seeds
-const RISE = 22;              // how fast they float up (px per second)
+const RISE = -9;              // spores: negative = they slowly sink (px per second)
 const FLUTTER = 18;           // how much they flutter sideways
 const SEED_LIFE = 14;         // seconds before a flying seed is gone
 // new clusters grown from landed seeds
-const LAND_CHANCE = 0.4;      // how many of the flying seeds land and grow (0..1)
+const LAND_CHANCE = 0.07;     // how many of the spores catch on and grow (0..1)
 const LAND_AFTER = [3, 7];    // seconds a seed flies before it lands (min, max)
 const MAX_CLUSTERS = 5;       // at most this many new clusters at once
 const CLUSTER_FIL = [28, 56]; // filaments in a new cluster (min, max)
@@ -67,9 +63,16 @@ const CLUSTER_R = [55, 100];  // size of a new cluster (px, min, max)
 const CLUSTER_LIFE = [40, 70];// seconds a new cluster lives before it withers
 const CLUSTER_SEG = 10;       // points along each of its filaments
 // hovering over one seed grows it into a new cluster
-const HOVER_R = 16;           // how close (px) the pointer / person must be to a seed
-const HOVER_TIME = 1.2;       // seconds to hold over it
-const HOVER_SWELL = 1.6;      // how much the seed swells while you hold (1.6 = up to 2.6 times)
+const HOVER_TIME = 2;         // seconds to stand still before a new cloud grows
+const HOVER_SWELL = 1.6;      // how much the tile swells while you stand (1.6 = up to 2.6 times)
+// people in front of the tall screen
+const COLUMN = 110;           // half the width (px) of the column in front of a person that reacts
+const NEAR_IS_TOP = true;     // the camera's top edge is the side next to the screen (false = bottom edge)
+const EYE_Y = 0.3;            // eye height on the screen (part of the height from the top)
+const HOLD_NEAR = 0.6;        // how close (0 = far back, 1 = at the screen) you must stand to grow a cloud
+const HOLD_STILL = 1.5;       // how still you must stand (px per frame)
+const SHOW_PRESENCE = true;   // the light column and the floor square that follow each person
+const SHOW_LINES = true;      // the thin threads the squares grow along
 // light pulses
 const PULSES = 70;            // pulses running out along the filaments (with people moving)
 const PULSE_SPEED = 0.55;     // how fast (filament lengths per second)
@@ -94,9 +97,14 @@ const START_EMPTY = 4;        // seconds the poster stays empty at the start
 const MAIN_GROW = 25;         // seconds over which the main head fills up
 const MAIN_LIFE = 90;         // seconds the main head lives before a new one takes its place
 const RELEASE = 0.35;         // share of its seeds an old head lets go when it withers
+const CAP_SHARE = 0.28;       // share of the hyphae that carry a mushroom
+const CAP_SCALE = 1.5;        // size of the caps
+const PUFF_SPORES = 6;        // spores in one puff
+const PUFF_REST = 1.5;        // seconds before a cap can puff again
+const SPORES_MAX = 700;       // most spores in the air at once
 const SHOW_GLOBE = false;     // the wire sphere lines (big globe, inner shells, rings of the small clusters)
 const SHOW_DOTS = false;      // the dot grids of the readout and the dot where each person stands
-const SHOW_HUD = true;        // the technical marks
+const SHOW_HUD = false;       // the technical marks (lines)
 const BANDS = 8;              // brightness steps from far to near
 
 // ── state ──
@@ -118,6 +126,7 @@ const fph = new Float32Array(FIL), fw1 = new Float32Array(FIL), fw2 = new Float3
 // sway (swept by people), growth, waiting time, bloom
 const fex = new Float32Array(FIL), fey = new Float32Array(FIL), fvx = new Float32Array(FIL), fvy = new Float32Array(FIL);
 const fg = new Float32Array(FIL), fwait = new Float32Array(FIL), fglow = new Float32Array(FIL), fflash = new Float32Array(FIL);
+const fcap = new Uint8Array(FIL), fcool = new Float32Array(FIL);   // carries a mushroom; rest after a puff
 // where each tip is now: on screen and in 3D
 const ftx = new Float32Array(FIL), fty = new Float32Array(FIL);
 const fwx = new Float32Array(FIL), fwy = new Float32Array(FIL), fwz = new Float32Array(FIL);
@@ -145,7 +154,7 @@ function build() {
 
 function keyPressed() {
   if (key === 'r' || key === 'R') generate();
-  if (key === 's' || key === 'S') saveCanvas('seed-globe', 'png');
+  if (key === 's' || key === 'S') saveCanvas('mushroom-globe', 'png');
   if (key === 'f' || key === 'F') showFps = !showFps;
 }
 
@@ -179,6 +188,7 @@ function newMain(delay) {
     fex[f] = fey[f] = fvx[f] = fvy[f] = 0;
     fg[f] = 0; fwait[f] = delay + Math.pow(Math.random(), 1.5) * MAIN_GROW;   // they grow out one after another, slowly filling up
     fglow[f] = fflash[f] = 0;
+    fcap[f] = Math.random() < CAP_SHARE ? 1 : 0; fcool[f] = 0;
     ftx[f] = fty[f] = -9999;
     // the umbel (made once; flying seeds and small clusters keep using these shapes)
     if (!fresh) continue;
@@ -249,6 +259,7 @@ function updatePeople() {
     p.sx = best ? best.sx + (p.x - best.sx) * 0.08 : p.x;
     p.sy = best ? best.sy + (p.y - best.sy) * 0.08 : p.y;
   }
+  for (const p of now) p.close = constrain(NEAR_IS_TOP ? 1 - p.sy / height : p.sy / height, 0, 1);
   people = now;
   let m = 0;
   for (const p of people) m = Math.max(m, Math.hypot(p.vx, p.vy));
@@ -285,9 +296,9 @@ function draw() {
   updateShape(dt);
 
   // camera: the closest person brings it near, everyone's side turns it
-  let top = 1, sumX = 0;
-  for (const p of people) { top = Math.min(top, p.sy / height); sumX += p.sx; }
-  near += (constrain(1 - top, 0, 1) - near) * 0.03;
+  let closest = 0, sumX = 0;
+  for (const p of people) { closest = Math.max(closest, p.close); sumX += p.sx; }
+  near += (closest - near) * 0.03;
   zoom = lerp(ZOOM_FAR, ZOOM_NEAR, ease(near)) * (1 + 0.012 * Math.sin(t * 0.7));
   const side = constrain((sumX / Math.max(1, people.length) / width) * 2 - 1, -1, 1);
   yaw += (side * YAW_MAX + t * AUTO_SPIN - yaw) * 0.03;
@@ -298,6 +309,7 @@ function draw() {
   const ctx = drawingContext;
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, width, height);
+  if (SHOW_PRESENCE) drawPresence(ctx);
 
   buildGlobe();
   drawGlobe(ctx, false);       // back half
@@ -305,7 +317,7 @@ function draw() {
   updateMain(dt);
   updateHover(dt);
   drawHead(ctx, dt);           // filaments, umbels and flying seeds, far to near
-  drawHoverRing(ctx);
+  drawHold(ctx);
   drawGlobe(ctx, true);        // front half
   drawPulses(ctx, dt);
   if (SHOW_HUD) drawHud(ctx);
@@ -331,7 +343,7 @@ function drawHead(ctx, dt) {
     if (mainState === 'wither') {
       if (fwait[f] > 0) fwait[f] -= dt;
       else if (fg[f] > 0) {
-        if (fg[f] >= 1 && Math.random() < RELEASE) spawnSeed(fwx[f], fwy[f], fwz[f], f, { vx: 0, vy: 0 });
+        if (fg[f] >= 1 && fcap[f] && Math.random() < RELEASE) puff(fwx[f], fwy[f], fwz[f], f, { vx: 0, vy: 0 });
         fg[f] = Math.max(0, fg[f] - dt / 2.5);
       }
     } else if (fg[f] < 1) {
@@ -339,20 +351,20 @@ function drawHead(ctx, dt) {
       else fg[f] = Math.min(1, fg[f] + dt / GROW_TIME);
     }
 
-    // people sweep the tips along; walking fast blows the seed off; standing near makes it bloom
+    // the column in front of each person: walking sweeps the squares along, walking
+    // fast shakes spores loose, and the closer you stand the brighter they get
     let close = 0;
     for (const p of people) {
-      const dx = ftx[f] - p.x, dy = fty[f] - p.y, d2 = dx * dx + dy * dy;
-      if (d2 < TR2) {
-        const k = 1 - Math.sqrt(d2) / TR;
-        fvx[f] += p.vx * k * WIND; fvy[f] += p.vy * k * WIND;
-        const sp = Math.hypot(p.vx, p.vy) / (BLOW_SPEED * U);
-        if (fg[f] >= 1 && sp > 1 && Math.random() < k * Math.min(1, sp - 1) * BLOW) blowOff(f, p);
-      }
-      const ds = Math.hypot(ftx[f] - p.sx, fty[f] - p.sy);
-      if (ds < BR) close = Math.max(close, 1 - ds / BR);
+      const k = colK(p, ftx[f]);
+      if (k <= 0) continue;
+      const w = k * WIND * (0.4 + 0.6 * p.close);
+      fvx[f] += p.vx * w; fvy[f] -= Math.abs(p.vx) * w * 0.4;
+      const sp = Math.abs(p.vx) / (BLOW_SPEED * U);
+      if (fcap[f] && fcool[f] <= 0 && fg[f] >= 1 && sp > 1 && Math.random() < k * Math.min(1, sp - 1) * BLOW) blowOff(f, p);
+      close = Math.max(close, colK(p, ftx[f], true) * (0.35 + 0.65 * p.close));
     }
     fglow[f] += (close - fglow[f]) * 0.06;
+    fcool[f] = Math.max(0, fcool[f] - dt);
     fflash[f] = Math.max(0, fflash[f] - dt * 1.2);
     fvx[f] = (fvx[f] - fex[f] * SPRING) * DAMP; fvy[f] = (fvy[f] - fey[f] * SPRING) * DAMP;
     fex[f] = constrain(fex[f] + fvx[f], -3, 3); fey[f] = constrain(fey[f] + fvy[f], -3, 3);
@@ -390,23 +402,27 @@ function drawHead(ctx, dt) {
     ftx[f] = P.x; fty[f] = P.y;
     fwx[f] = x; fwy[f] = y; fwz[f] = z;
     const tipD = P.d, tipS = P.s;
-    const path = fil[bandOf(tipD * 0.7 + 0.15)];
-    path.moveTo(FPTS[o], FPTS[o + 1]);
-    for (let k = 1; k <= K; k++) path.lineTo(FPTS[o + k * 2], FPTS[o + k * 2 + 1]);
+    if (SHOW_LINES) {
+      const path = fil[bandOf(tipD * 0.7 + 0.15)];
+      path.moveTo(FPTS[o], FPTS[o + 1]);
+      for (let k = 1; k <= K; k++) path.lineTo(FPTS[o + k * 2], FPTS[o + k * 2 + 1]);
+    }
 
-    // the umbel at the tip: opens once the filament is out, more when someone is near
+    // the mushroom at the tip: opens once the hypha is out, more when someone is near
     const hv = hov.key === 'm' + f ? hov.prog : 0;
     const open = ease((fg[f] - 0.7) / 0.3) * (1 + 0.5 * fglow[f] + 0.4 * fflash[f] + HOVER_SWELL * hv) * U;
-    if (open > 0.02) {
-      const b = Math.min(BANDS - 1, bandOf(tipD) + Math.round((fglow[f] + fflash[f] + hv * 3) * 2));
-      umbel(spk[b], dot[b], umbels[f], ftx[f], fty[f], x, y, z,
-        f1x[f], f1y[f], f1z[f], f2x[f], f2y[f], f2z[f], fdx[f], fdy[f], fdz[f], open, tipS);
+    const b = Math.min(BANDS - 1, bandOf(tipD) + Math.round((fglow[f] + fflash[f] + hv * 3) * 2));
+    if (fcap[f] && open > 0.02) {
+      tile(dot[b], umbels[f], x, y, z, f1x[f], f1y[f], f1z[f], f2x[f], f2y[f], f2z[f], fdx[f], fdy[f], fdz[f], open);
+    } else {
+      tile(dot[b], null, x, y, z, f1x[f], f1y[f], f1z[f], f2x[f], f2y[f], f2z[f], fdx[f], fdy[f], fdz[f], U * g * (1 + 0.8 * fglow[f]));
     }
   }
 
   drawClusters(fil, spk, dot, dt);
 
-  // flying seeds: rise, flutter and turn, a short stalk hanging under each
+  // spores: drift, flutter and slowly sink
+  const spo = new Path2D();
   for (let i = seeds.length - 1; i >= 0; i--) {
     const s = seeds[i];
     s.age += dt;
@@ -421,31 +437,15 @@ function drawHead(ctx, dt) {
     if (s.land > 0 && s.age > s.land && tryLand(s)) {
       seeds[i] = seeds[seeds.length - 1]; seeds.pop(); continue;
     }
-    if (s.age > SEED_LIFE || P.y < -60 * U || P.x < -80 * U || P.x > width + 80 * U) {
+    if (s.age > SEED_LIFE || P.y < -60 * U || P.y > height + 60 * U || P.x < -80 * U || P.x > width + 80 * U) {
       seeds[i] = seeds[seeds.length - 1]; seeds.pop(); continue;
     }
-    // it tips and turns as it floats: the umbel faces up, wobbling
-    let nx = Math.sin(s.a) * 0.35, ny = -1, nz = Math.cos(s.a * 0.8) * 0.35;
-    const nl = Math.hypot(nx, ny, nz); nx /= nl; ny /= nl; nz /= nl;
-    let ux = 1, uy = nx, uz = 0;                   // a side direction across it
-    const ud = ux * nx + uy * ny + uz * nz;
-    ux -= ud * nx; uy -= ud * ny; uz -= ud * nz;
-    const ul = Math.hypot(ux, uy, uz); ux /= ul; uy /= ul; uz /= ul;
-    const vx = ny * uz - nz * uy, vy = nz * ux - nx * uz, vz = nx * uy - ny * ux;
-    const sx = P.x, sy = P.y, ss = P.s, hv = hov.key === s ? hov.prog : 0;
-    const b = Math.min(BANDS - 1, bandOf(P.d) + Math.round(hv * 6));
-    s.px = sx; s.py = sy;
+    // a spore: a tiny point, bigger while you hold over it
+    const hv = hov.key === s ? hov.prog : 0;
+    s.px = P.x; s.py = P.y;
     const fade = 1 - ease((s.age - (SEED_LIFE - 2)) / 2);
-    umbel(spk[b], dot[b], umbels[s.f], sx, sy, s.x, s.y, s.z, ux, uy, uz, vx, vy, vz, nx, ny, nz, U * fade * (1 + HOVER_SWELL * hv), ss);
-    // the stalk with its seed at the end
-    const L = 22 * U * fade, path = fil[b];
-    path.moveTo(sx, sy);
-    for (let k = 1; k <= 4; k++) {
-      const q = k / 4, bend = Math.sin(s.age * 2 + s.ph + q * 2) * 4 * U * q;
-      project(s.x - nx * L * q + ux * bend, s.y - ny * L * q + uy * bend, s.z - nz * L * q + uz * bend);
-      path.lineTo(P.x, P.y);
-    }
-    dot[b].moveTo(P.x, P.y); dot[b].lineTo(P.x + 0.01, P.y);
+    const r = (0.7 + 0.5 * P.d + 3 * hv) * U * fade;
+    spo.rect(P.x - r, P.y - r, r * 2, r * 2);
   }
 
   ctx.save();
@@ -453,46 +453,64 @@ function drawHead(ctx, dt) {
   ctx.lineJoin = 'round';
   for (let k = 0; k < BANDS; k++) {   // far first, near on top
     const d = k / (BANDS - 1);
-    let g = Math.round(55 + 150 * d);
-    ctx.strokeStyle = `rgb(${g},${g},${g})`;
-    ctx.lineWidth = (0.45 + 0.5 * d) * U * zoom;
-    ctx.stroke(fil[k]);
-    g = Math.round(70 + 175 * d);
-    ctx.strokeStyle = `rgb(${g},${g},${g})`;
-    ctx.lineWidth = (0.4 + 0.4 * d) * U * zoom;
-    ctx.stroke(spk[k]);
-    g = Math.round(95 + 160 * d);
-    ctx.strokeStyle = `rgb(${g},${g},${g})`;
-    ctx.lineWidth = (1.6 + 2.2 * d) * U * zoom;     // round dots: tiny round-capped strokes
-    ctx.stroke(dot[k]);
+    if (SHOW_LINES) {
+      const g = Math.round(55 + 150 * d);
+      ctx.strokeStyle = `rgb(${g},${g},${g})`;
+      ctx.lineWidth = (0.45 + 0.5 * d) * U * zoom;
+      ctx.stroke(fil[k]);
+    }
+    const g = Math.round(70 + 185 * d);
+    ctx.fillStyle = `rgb(${g},${g},${g})`;
+    ctx.fill(dot[k]);
   }
+  ctx.fillStyle = 'rgba(255,255,255,0.85)';
+  ctx.fill(spo);
   ctx.restore();
 }
 
-// one umbel at (wx, wy, wz): spokes opening in the plane (u, v), bowed along n
-function umbel(spk, dot, u, sx, sy, wx, wy, wz, ux, uy, uz, vx, vy, vz, nx, ny, nz, open, ps) {
-  const n = u.length / 4;
-  for (let i = 0; i < n; i++) {
-    const c = u[i * 4] * u[i * 4 + 2] * open, s = u[i * 4 + 1] * u[i * 4 + 2] * open, dm = u[i * 4 + 3] * open;
-    project(wx + c * ux + s * vx + dm * nx, wy + c * uy + s * vy + dm * ny, wz + c * uz + s * vz + dm * nz);
-    // gently bowed spoke
-    const mx = (sx + P.x) / 2, my = (sy + P.y) / 2, k = 0.12 * (i % 2 ? 1 : -1);
-    spk.moveTo(sx, sy);
-    spk.quadraticCurveTo(mx - (P.y - sy) * k, my + (P.x - sx) * k, P.x, P.y);
-    dot.moveTo(P.x, P.y); dot.lineTo(P.x + 0.01, P.y);
+// a square tile at (wx, wy, wz), lying across the direction n (facing outward).
+// With a shape u: a little grid of 2x2 or 3x3 squares; without: one small square of size `open`.
+function tile(path, u, wx, wy, wz, ux, uy, uz, vx, vy, vz, nx, ny, nz, open) {
+  let R, G;
+  if (u) {
+    const n = u.length / 4;
+    R = 0;
+    for (let i = 0; i < n; i++) R += u[i * 4 + 2];
+    R = (R / n) * open * CAP_SCALE * 0.7;
+    G = n % 2 ? 3 : 2;
+  } else { R = open; G = 1; }
+  if (R < 0.4) return;
+  const cell = (2 * R) / G, h = cell * (G === 1 ? 0.5 : 0.37);
+  for (let i = 0; i < G; i++) {
+    for (let j = 0; j < G; j++) {
+      const a = -R + cell * (i + 0.5), b = -R + cell * (j + 0.5);
+      for (let c = 0; c < 4; c++) {
+        const ca = a + (c === 0 || c === 3 ? -h : h), cb = b + (c < 2 ? -h : h);
+        project(wx + ca * ux + cb * vx, wy + ca * uy + cb * vy, wz + ca * uz + cb * vz);
+        if (c === 0) path.moveTo(P.x, P.y); else path.lineTo(P.x, P.y);
+      }
+      path.closePath();
+    }
   }
 }
 
-// a seed comes off: it takes the walker's push and floats away
+// walking fast past a cap: its gills puff out a little cloud of spores
 function blowOff(f, p) {
-  spawnSeed(fwx[f], fwy[f], fwz[f], f, p);
-  fg[f] = 0;
-  fwait[f] = random(REGROW[0], REGROW[1]);
-  ftx[f] = fty[f] = -9999;
+  puff(fwx[f], fwy[f], fwz[f], f, p);
+  fcool[f] = PUFF_REST;
+  fflash[f] = 1;
+}
+
+function puff(x, y, z, um, p) {
+  for (let i = 0; i < PUFF_SPORES; i++) {
+    const j = 6 * U;
+    spawnSeed(x + random(-j, j), y + random(-j, j), z + random(-j, j), um, p);
+  }
 }
 
 // a flying seed at (x, y, z) with umbel number um, pushed by person p
 function spawnSeed(x, y, z, um, p) {
+  if (seeds.length >= SPORES_MAX) return;
   const k = 1 / (U * Math.max(0.5, zoom));
   seeds.push({
     f: um, x, y, z,
@@ -536,7 +554,8 @@ function makeCluster(x, y, z, R, um) {
       dx: d[0], dy: d[1], dz: d[2], ux, uy, uz,
       vx: d[1] * uz - d[2] * uy, vy: d[2] * ux - d[0] * uz, vz: d[0] * uy - d[1] * ux,
       len: random(0.7, 1), curl: CURL * random(0.4, 1.4), ph: random(TWO_PI), w1: random(0.4, 1), w2: random(0.3, 0.9),
-      g: 0, wait: random(0.3, 3), um,                  // all its seeds carry the shape of the one that landed
+      g: 0, wait: random(0.3, 3), um,                  // all its caps carry the shape of the one that landed
+      cap: Math.random() < CAP_SHARE * 1.4, cool: 0,
       ex: 0, ey: 0, evx: 0, evy: 0, glow: 0,
       tx: -9999, ty: -9999, wx: 0, wy: 0, wz: 0,
     });
@@ -585,21 +604,31 @@ function updateMain(dt) {
 // HOVER — hold over one seed and it grows into a new cluster
 // ─────────────────────────────────────────────
 
+// how strongly the column in front of person p reaches the screen x position
+// (smooth = use the smoothed position, for steady glows)
+function colK(p, x, smooth) {
+  return Math.max(0, 1 - Math.abs(x - (smooth ? p.sx : p.x)) / (COLUMN * U));
+}
+
+// stand still close to the screen: the tile in front of you, nearest to eye
+// height, swells and grows into a new cloud
 function updateHover(dt) {
-  // the seed nearest to anyone, within reach (positions from the last frame)
-  let best = null, bd = (HOVER_R * U) ** 2, bx = 0, by = 0, who = null;
+  let best = null, bd = Infinity, bx = 0, by = 0, who = null;
+  const eye = EYE_Y * height, reach = COLUMN * U * 0.7;
   const look = (key, x, y, p) => {
-    const d = (x - p.x) ** 2 + (y - p.y) ** 2;
+    const dx = Math.abs(x - p.sx);
+    if (dx > reach) return;
+    const d = Math.abs(y - eye) + dx * 2;
     if (d < bd) { bd = d; best = key; bx = x; by = y; who = p; }
   };
   for (const p of people) {
-    // after a seed has grown, move a little before the next one can start
-    if (hov.done && Math.hypot(p.x - hov.done.x, p.y - hov.done.y) < 12 * U) continue;
-    for (let f = 0; f < FIL; f++) if (fg[f] >= 1) look('m' + f, ftx[f], fty[f], p);
-    for (const c of clusters) if (c.age < c.life) for (const fl of c.fils) if (fl.g >= 1) look(fl, fl.tx, fl.ty, p);
-    for (const s of seeds) if (s.px !== undefined) look(s, s.px, s.py, p);
+    if (p.close < HOLD_NEAR || Math.abs(p.vx) > HOLD_STILL * U || Math.abs(p.vy) > HOLD_STILL * U) continue;
+    // after a cloud has grown, step aside (or back) before the next one can start
+    if (hov.done && Math.hypot(p.x - hov.done.x, p.y - hov.done.y) < 40 * U) continue;
+    for (let f = 0; f < FIL; f++) if (fg[f] >= 1 && fcap[f]) look('m' + f, ftx[f], fty[f], p);
+    for (const c of clusters) if (c.age < c.life) for (const fl of c.fils) if (fl.g >= 1 && fl.cap) look(fl, fl.tx, fl.ty, p);
   }
-  if (hov.done && !people.some((p) => Math.hypot(p.x - hov.done.x, p.y - hov.done.y) < 12 * U)) hov.done = null;
+  if (hov.done && !people.some((p) => Math.hypot(p.x - hov.done.x, p.y - hov.done.y) < 40 * U)) hov.done = null;
   if (best === null) { hov.key = null; hov.prog = Math.max(0, hov.prog - dt * 3); return; }
   if (best !== hov.key) { hov.key = best; hov.prog = 0; }
   hov.prog = Math.min(1, hov.prog + dt / HOVER_TIME);
@@ -643,16 +672,32 @@ function growFromHover(key) {
   makeCluster(x + dx * R * k, y + dy * R * k, z + dz * R * k, R, um);
 }
 
-// a thin ring fills up around the seed you hold over
-function drawHoverRing(ctx) {
+// while you stand still: a soft square fills up behind the tile in front of you
+function drawHold(ctx) {
   if (!hov.key || hov.prog <= 0.02) return;
-  const r = (HOVER_R + 6) * U * (1 + 0.6 * hov.prog);
+  const r = (8 + 30 * ease(hov.prog)) * U;
   ctx.save();
-  ctx.strokeStyle = `rgba(255,255,255,${0.25 + 0.6 * hov.prog})`;
-  ctx.lineWidth = 1 * U;
-  ctx.beginPath();
-  ctx.arc(hov.x, hov.y, r, -HALF_PI, -HALF_PI + hov.prog * TWO_PI);
-  ctx.stroke();
+  ctx.fillStyle = `rgba(255,255,255,${0.06 + 0.16 * hov.prog})`;
+  ctx.fillRect(hov.x - r, hov.y - r, r * 2, r * 2);
+  ctx.restore();
+}
+
+// each person: a soft light column over the whole height in front of them,
+// brighter the closer they stand, and a square on the floor line that grows as they come near
+function drawPresence(ctx) {
+  ctx.save();
+  for (const p of people) {
+    const w = COLUMN * U, a = 0.05 + 0.13 * p.close;
+    const gr = ctx.createLinearGradient(p.sx - w, 0, p.sx + w, 0);
+    gr.addColorStop(0, 'rgba(255,255,255,0)');
+    gr.addColorStop(0.5, `rgba(255,255,255,${a})`);
+    gr.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = gr;
+    ctx.fillRect(p.sx - w, 0, w * 2, height);
+    const s = (5 + 16 * p.close) * U;
+    ctx.fillStyle = `rgba(255,255,255,${0.5 + 0.5 * p.close})`;
+    ctx.fillRect(p.sx - s / 2, height - 18 * U - s, s, s);
+  }
   ctx.restore();
 }
 
@@ -681,7 +726,7 @@ function drawClusters(fil, spk, dot, dt) {
     }
     project(c.x, c.y, c.z);
     const cx = P.x, cy = P.y;
-    if (gr > 0.05) { cores.moveTo(cx + 2.4 * U * gr, cy); cores.arc(cx, cy, 2.4 * U * gr, 0, TWO_PI); }
+    if (gr > 0.05) cores.rect(cx - 2.6 * U * gr, cy - 2.6 * U * gr, 5.2 * U * gr, 5.2 * U * gr);
 
     for (const fl of c.fils) {
       if (dying) fl.g = Math.max(0, fl.g - dt / 3);
@@ -690,20 +735,19 @@ function drawClusters(fil, spk, dot, dt) {
       // the same as on the big head: swept by walking, blown off by walking fast, blooms near people
       let close = 0;
       for (const p of people) {
-        const dx = fl.tx - p.x, dy = fl.ty - p.y, d2 = dx * dx + dy * dy;
-        if (d2 < TR2) {
-          const k = 1 - Math.sqrt(d2) / TR;
-          fl.evx += p.vx * k * WIND; fl.evy += p.vy * k * WIND;
-          const sp = Math.hypot(p.vx, p.vy) / (BLOW_SPEED * U);
-          if (!dying && fl.g >= 1 && sp > 1 && Math.random() < k * Math.min(1, sp - 1) * BLOW) {
-            spawnSeed(fl.wx, fl.wy, fl.wz, fl.um, p);
-            fl.g = 0; fl.wait = random(REGROW[0], REGROW[1]); fl.tx = fl.ty = -9999;
-          }
+        const k = colK(p, fl.tx);
+        if (k <= 0) continue;
+        const w = k * WIND * (0.4 + 0.6 * p.close);
+        fl.evx += p.vx * w; fl.evy -= Math.abs(p.vx) * w * 0.4;
+        const sp = Math.abs(p.vx) / (BLOW_SPEED * U);
+        if (!dying && fl.cap && fl.cool <= 0 && fl.g >= 1 && sp > 1 && Math.random() < k * Math.min(1, sp - 1) * BLOW) {
+          puff(fl.wx, fl.wy, fl.wz, fl.um, p);
+          fl.cool = PUFF_REST;
         }
-        const ds = Math.hypot(fl.tx - p.sx, fl.ty - p.sy);
-        if (ds < BR) close = Math.max(close, 1 - ds / BR);
+        close = Math.max(close, colK(p, fl.tx, true) * (0.35 + 0.65 * p.close));
       }
       fl.glow += (close - fl.glow) * 0.06;
+      fl.cool = Math.max(0, fl.cool - dt);
       fl.evx = (fl.evx - fl.ex * SPRING) * DAMP; fl.evy = (fl.evy - fl.ey * SPRING) * DAMP;
       fl.ex = constrain(fl.ex + fl.evx, -3, 3); fl.ey = constrain(fl.ey + fl.evy, -3, 3);
 
@@ -731,17 +775,17 @@ function drawClusters(fil, spk, dot, dt) {
       }
       const tipD = P.d;
       fl.tx = P.x; fl.ty = P.y; fl.wx = x; fl.wy = y; fl.wz = z;
-      const fp = fil[bandOf(tipD * 0.7 + 0.15)];
-      fp.moveTo(pts[0], pts[1]);
-      for (let k = 2; k < pts.length; k += 2) fp.lineTo(pts[k], pts[k + 1]);
+      if (SHOW_LINES) {
+        const fp = fil[bandOf(tipD * 0.7 + 0.15)];
+        fp.moveTo(pts[0], pts[1]);
+        for (let k = 2; k < pts.length; k += 2) fp.lineTo(pts[k], pts[k + 1]);
+      }
 
       const hv = hov.key === fl ? hov.prog : 0;
       const open = ease((fl.g - 0.7) / 0.3) * (0.7 + 0.4 * fl.glow + 0.6 * c.flash + HOVER_SWELL * hv) * U;
-      if (open > 0.02) {
-        const b = Math.min(BANDS - 1, bandOf(tipD) + Math.round((fl.glow + c.flash + hv * 3) * 2));
-        umbel(spk[b], dot[b], umbels[fl.um], fl.tx, fl.ty, x, y, z,
-          fl.ux, fl.uy, fl.uz, fl.vx, fl.vy, fl.vz, fl.dx, fl.dy, fl.dz, open, P.s);
-      }
+      const b = Math.min(BANDS - 1, bandOf(tipD) + Math.round((fl.glow + c.flash + hv * 3) * 2));
+      if (fl.cap && open > 0.02) tile(dot[b], umbels[fl.um], x, y, z, fl.ux, fl.uy, fl.uz, fl.vx, fl.vy, fl.vz, fl.dx, fl.dy, fl.dz, open);
+      else tile(dot[b], null, x, y, z, fl.ux, fl.uy, fl.uz, fl.vx, fl.vy, fl.vz, fl.dx, fl.dy, fl.dz, U * g * 0.8);
     }
     if (dying && alive === 0 && gr <= 0.01) clusters.splice(i, 1);
   }
@@ -767,9 +811,8 @@ function drawCore(ctx) {
   ctx.fillStyle = gr;
   ctx.fillRect(P.x - r, P.y - r, r * 2, r * 2);
   ctx.fillStyle = `rgba(255,255,255,${mainVis})`;
-  ctx.beginPath();
-  ctx.arc(P.x, P.y, 3.2 * U * mainVis, 0, TWO_PI);
-  ctx.fill();
+  const c = 3.4 * U * mainVis;
+  ctx.fillRect(P.x - c, P.y - c, c * 2, c * 2);
 }
 
 // light running out along the filaments; when one arrives, its umbel flashes
@@ -798,8 +841,8 @@ function drawPulses(ctx, dt) {
     const q = pu.u * K, k = q | 0, fr = q - k, o = pu.f * (K + 1) * 2 + k * 2;
     const x = FPTS[o] + (FPTS[o + 2] - FPTS[o]) * fr, y = FPTS[o + 1] + (FPTS[o + 3] - FPTS[o + 1]) * fr;
     const r = 1.3 * U * zoom;
-    path.moveTo(x + r, y); path.arc(x, y, r, 0, TWO_PI);
-    glow.moveTo(x + r * 3, y); glow.arc(x, y, r * 3, 0, TWO_PI);
+    path.rect(x - r, y - r, r * 2, r * 2);
+    glow.rect(x - r * 3, y - r * 3, r * 6, r * 6);
   }
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
