@@ -1,754 +1,908 @@
-// MYCELIUM 3D — black & white, two layers in real depth
-// Back:   a cluster of oyster-mushroom caps (after images/oyster-reference.jpg),
-//         drawn in 3D: thick dark rims, wavy gills, each cap breathing on its own
-// Middle: 3D mycelium roots rising and dipping through the depth of the scene
-//         (redrawn in perspective every frame). A hidden growth map steers
-//         it: freshly generated lightning bolts (new ones every restart), or
-//         the photo images/mycelium-map.jpg (see MAP_SOURCE). Strands seek the
-//         bright parts of the map and die off in its dark parts. Thin ends grow
-//         feathery side shoots (motion idea from " -4.gif").
-// Motion trails: the faster the visitor moves, the longer everything smears,
-// white fading into a dark warm grey (motion idea from " -2.gif").
-// The tracked position (mouse when no camera runs) moves the 3D camera.
-// Rest on one spot and roots sprout from it: more and thicker the longer you stay.
-// When nobody moves for a while, the camera drifts slowly by itself.
-// Click to plant new mycelium.   Keys:  R = restart   S = save PNG
+// SEED GLOBE — Team 11 (made from Team 9, without the globe lines and the dot grids), black and white, in 3D
+// Team 3 (the network globe) and Team 5 (the filament burst) grown into one
+// thing: a dandelion clock.
+//   From Team 5: hundreds of fine filaments grow out of a bright core, wave
+//   on their own and bend like hair when someone walks past. Light pulses run
+//   out along them, and a few technical marks read out what is happening.
+//   From Team 3: every filament ends in an umbel, a small burst of curved
+//   spokes with a dot at each end, sitting on nested shells inside a thin wire
+//   globe that keeps changing shape (sphere, egg, disc, blob, peanut). The
+//   whole head takes on the globe's shape. Far things are dim, near ones bright.
+//   New: the umbels are seeds. Stand near them and they bloom (open up and
+//   light up). Walk through them fast and they blow off: they float up and
+//   away as little parachutes, turning slowly, until they leave the poster.
+//   The bald spots grow back from the core after a while.
+//   Some seeds land in the air and grow into a new, smaller dandelion: a
+//   little wire globe with its own filaments and umbels. Those can be blown
+//   too, so the seeds spread on from cluster to cluster. After a while a
+//   cluster withers and makes room for new ones.
+//   Hover over a single seed (or stand on it) and hold still: it swells, a
+//   ring fills up around it, and then it grows into a new dandelion right there.
+// Life cycle: the poster starts empty. Slowly the main head grows in from its
+//   core. After a while it gets old: it withers and lets part of its seeds go
+//   on the wind. The oldest small cluster drifts to the centre, swells, and the
+//   new main head grows out of it. With no small cluster around, the poster
+//   is empty for a moment and a new head grows from nothing.
+//
+// Made for the RealSense looking down from above (every person is tracked);
+// without the camera the mouse is one person.
+//   standing near    -> the seeds near you bloom, and a pulse runs out to them
+//   walking past     -> the filaments are swept along and spring back
+//   walking fast     -> you blow the seeds off
+//   moving at all    -> the globe changes shape faster, more pulses run
+//   forward (up)     -> it comes closer
+//   left / right     -> it turns to you
+// Keys:  R = restart   S = save PNG   F = show fps
 
 // ── settings ──
-const BREATH_BASE = 0.2;    // calm breathing speed
-const BREATH_MOUSE = 0.004;  // how much movement speeds up the breathing
-const CAM_YAW = 0.32;        // how far the camera turns left/right (radians)
-const CAM_PITCH = 0.2;       // how far the camera turns up/down (radians)
-const FOCAL = 900;           // camera lens: smaller = stronger perspective
-const ZOOM_TOP = 1.35;       // zoom when the visitor is at the top (zoomed in)
-const ZOOM_BOTTOM = 0.95;    // zoom when the visitor is at the bottom (zoomed out)
-const CAM_BREATH_RATE = 0.035; // breaths of the camera (phase per frame at full movement)
-const CAM_BREATH_DOLLY = 70; // how far the camera moves in and out with each breath
-const CAM_BREATH_SWAY = 0.035; // how much the camera sways and nods (radians)
-const CAM_BREATH_ROLL = 0.025; // how much the camera rolls (radians)
-const CAM_BREATH_WAKE = 6;   // movement speed at which the camera breathes fully
-const GROW_SPEED = 0.5;      // 0..1, how fast the mycelium grows on its own
-const MAX_TIPS = 500;        // max growing mycelium tips at once
-const MAP_STEER = 0.9;       // how strongly strands follow the hidden photo
-const FEATHER = 0.18;        // chance per step that a thin end grows a feather shoot
-const ROOT_BACK = -60;       // depth of the deepest roots (caps sit further back)
-const ROOT_FRONT = 220;      // depth of the roots closest to the viewer
-const ROOT_BREATH = 14;      // how far the roots rise and sink with the breath
-const MAX_SEGS = 40000;      // max root segments (keeps drawing fast)
-const TRAIL_CALM = 210;      // background alpha when calm (high = no trails)
-const TRAIL_FAST = 28;       // background alpha when moving fast (low = long trails)
-const BG = [17, 14, 11];     // very dark warm grey: white trails fade into it
-const IDLE_AFTER = 12000;    // ms without movement before the camera drifts by itself
-const DWELL_START = 700;     // ms the cursor must rest on a spot before roots sprout there
-const DWELL_RADIUS = 25;     // how still the cursor must be (pixels) to count as resting
-const DWELL_MAX_W = 12;      // thickest root a long rest can grow
-const IDLE_DRIFT = 0.75;     // how far the idle camera wanders (0..1)
-const MAP_SOURCE = 'photo'; // growth map: 'photo' (images/mycelium-map.jpg) or 'lightning'
-const BOLTS = 3;             // lightning bolts in the growth map
+// the head
+const FIL = 320;              // filaments (= seeds)
+const FIL_SEG = 16;           // points along each filament
+const CORE_R = 12;            // size of the core they grow from (px at a 1200 px tall poster)
+const CURL = 0.55;            // how much the filaments wave and curl
+const GLOBE_R = 290;          // globe radius (px)
+const LAYERS = [0.62, 0.8, 0.97]; // shells the seeds sit on (fractions of the radius)
+const SPOKES = [7, 13];       // spokes per umbel (min, max)
+const UMBEL_R = [9, 19];      // umbel size (px, min, max)
+const GROW_TIME = 2.5;        // seconds for a filament to grow out
+const REGROW = [5, 14];       // seconds before a blown-off seed grows back (min, max)
+// people
+const TOUCH_R = 120;          // how close (px) a person must be to touch a filament tip
+const WIND = 0.035;           // how strongly walking sweeps the filaments
+const SPRING = 0.03;          // how firmly they spring back
+const DAMP = 0.9;             // how quickly the swaying settles
+const BLOOM_R = 150;          // how close (px) a person must be to make seeds bloom
+const BLOW_SPEED = 4;         // walking speed (px per frame) from which seeds blow off
+const BLOW = 0.2;             // how easily they blow off (0..1)
+// flying seeds
+const RISE = 22;              // how fast they float up (px per second)
+const FLUTTER = 18;           // how much they flutter sideways
+const SEED_LIFE = 14;         // seconds before a flying seed is gone
+// new clusters grown from landed seeds
+const LAND_CHANCE = 0.4;      // how many of the flying seeds land and grow (0..1)
+const LAND_AFTER = [3, 7];    // seconds a seed flies before it lands (min, max)
+const MAX_CLUSTERS = 5;       // at most this many new clusters at once
+const CLUSTER_FIL = [28, 56]; // filaments in a new cluster (min, max)
+const CLUSTER_R = [55, 100];  // size of a new cluster (px, min, max)
+const CLUSTER_LIFE = [40, 70];// seconds a new cluster lives before it withers
+const CLUSTER_SEG = 10;       // points along each of its filaments
+// hovering over one seed grows it into a new cluster
+const HOVER_R = 16;           // how close (px) the pointer / person must be to a seed
+const HOVER_TIME = 1.2;       // seconds to hold over it
+const HOVER_SWELL = 1.6;      // how much the seed swells while you hold (1.6 = up to 2.6 times)
+// light pulses
+const PULSES = 70;            // pulses running out along the filaments (with people moving)
+const PULSE_SPEED = 0.55;     // how fast (filament lengths per second)
+// camera
+const FOCAL = 1100;           // camera lens: smaller = stronger perspective
+const AUTO_SPIN = 0.05;       // how fast it turns by itself
+const YAW_MAX = 0.8;          // how far left/right turns it (radians)
+const ZOOM_FAR = 0.9, ZOOM_NEAR = 1.3;
+// shapes: the globe morphs from one shape into the next
+const SHAPE_HOLD = 6;         // seconds a shape holds
+const SHAPE_MORPH = 4;        // seconds the change takes
+const SHAPES = [
+  // sx, sy, sz: stretch along each axis; lump: bumps; f: how many bumps; pinch: squeezed waist
+  { name: 'sphere', sx: 1, sy: 1, sz: 1, lump: 0, f: 3, pinch: 0 },
+  { name: 'egg', sx: 0.75, sy: 1.45, sz: 0.75, lump: 0, f: 3, pinch: 0 },
+  { name: 'disc', sx: 1.25, sy: 0.6, sz: 1.25, lump: 0.05, f: 3, pinch: 0 },
+  { name: 'blob', sx: 1, sy: 1.1, sz: 1, lump: 0.22, f: 3, pinch: 0 },
+  { name: 'peanut', sx: 0.85, sy: 1.35, sz: 0.85, lump: 0.04, f: 4, pinch: 0.45 },
+];
+// life cycle of the main head
+const START_EMPTY = 4;        // seconds the poster stays empty at the start
+const MAIN_GROW = 25;         // seconds over which the main head fills up
+const MAIN_LIFE = 90;         // seconds the main head lives before a new one takes its place
+const RELEASE = 0.35;         // share of its seeds an old head lets go when it withers
+const SHOW_GLOBE = false;     // the wire sphere lines (big globe, inner shells, rings of the small clusters)
+const SHOW_DOTS = false;      // the dot grids of the readout and the dot where each person stands
+const SHOW_HUD = true;        // the technical marks
+const BANDS = 8;              // brightness steps from far to near
 
 // ── state ──
-let mapImg;                  // hidden growth map
-let gmap;                    // its brightness per grid cell, 0..1
-let caps = [];
-let stemBase;
-let breathPhase = 0;
-let mouseSpeed = 0;
-let px = 0, py = 0;          // smoothed viewer direction (-1 .. 1)
-let prevX = 0, prevY = 0;
-let lastMove = 0;            // time of the visitor's last movement
-let idleBlend = 0;           // 0 = visitor steers the camera, 1 = camera drifts alone
-let isIdle = false;
-let dwell = 0;               // ms the cursor has rested on the current spot
-let dwellX = 0, dwellY = 0;  // the spot it rests on
-let U = 1;                   // world unit, scales with the canvas
-let zoom = 1;                // current camera zoom (follows the visitor's height)
-let cosY = 1, sinY = 0, cosP = 1, sinP = 0, cosR = 1, sinR = 0;
-let camPhase = 0;            // the camera's own breath, only advances while the visitor moves
-let camLife = 0;             // 0..1, how strongly the camera breathes right now
-let dolly = 0;              // camera moved toward the scene by this much
-const P = { x: 0, y: 0, s: 1 }; // result of project()
-let sheet;                   // screen transform of the depth z = 0 (to map the mouse onto the roots)
+let U = 1, W0 = 0, H0 = 0, t = 0, tw = 0, lastT = 0;
+let showFps = false;
+let people = [], activity = 0;
+let near = 0, zoom = 1, yaw = 0, cY = 1, sY = 0, cP = 1, sP = 0;
+let shapeA = 0, shapeB = 1, shapeT = 0;
+let S = { ...SHAPES[0] };
+const Dp = { x: 0, y: 0, z: 0 };          // result of deform()
+const P = { x: 0, y: 0, s: 1, d: 0.5 };   // result of project()
 
-let bw = 0, bh = 0;          // size of the growth area (screen plus a border)
-const M = 90;                // extra border, so turning the camera never shows an edge
-let segs = new Float32Array(MAX_SEGS * 7); // root segments in 3D: x0 y0 z0 x1 y1 z1 width
-let segCount = 0;
-let rootAlpha = 1;           // fades the roots out before a restart
-let zSeed = 0;
-const CELL = 5;
-let grid, cols, rows;
-let tips = [];
-let anchors = [];            // points along grown strands, new shoots sprout from here
-let totalSteps = 0;
-let nextId = 1;
-let idleFrames = 0;
-let fading = 0;
-let startFrame = 0;
+// filaments: direction, two side directions (to curl around and to open the umbel), rhythm
+const fdx = new Float32Array(FIL), fdy = new Float32Array(FIL), fdz = new Float32Array(FIL);
+const f1x = new Float32Array(FIL), f1y = new Float32Array(FIL), f1z = new Float32Array(FIL);
+const f2x = new Float32Array(FIL), f2y = new Float32Array(FIL), f2z = new Float32Array(FIL);
+const flay = new Float32Array(FIL), fcurl = new Float32Array(FIL);
+const fph = new Float32Array(FIL), fw1 = new Float32Array(FIL), fw2 = new Float32Array(FIL);
+// sway (swept by people), growth, waiting time, bloom
+const fex = new Float32Array(FIL), fey = new Float32Array(FIL), fvx = new Float32Array(FIL), fvy = new Float32Array(FIL);
+const fg = new Float32Array(FIL), fwait = new Float32Array(FIL), fglow = new Float32Array(FIL), fflash = new Float32Array(FIL);
+// where each tip is now: on screen and in 3D
+const ftx = new Float32Array(FIL), fty = new Float32Array(FIL);
+const fwx = new Float32Array(FIL), fwy = new Float32Array(FIL), fwz = new Float32Array(FIL);
+const FPTS = new Float32Array(FIL * (FIL_SEG + 1) * 2);   // every filament on screen, for the pulses
+let umbels = [];              // per filament: [cos, sin, r, dome] for each spoke
+let seeds = [];               // flying seeds
+let pulses = [];
+let blown = 0;
+let clusters = [];            // new dandelions grown from landed seeds
+let mainAge = 0, mainState = 'grow', heir = null, mainVis = 0;   // life cycle of the main head
+let hov = { key: null, prog: 0, x: 0, y: 0, done: null };   // the seed being hovered
 
-
-async function setup() {
+function setup() {
   createPosterCanvas();
-  if (MAP_SOURCE === 'photo') mapImg = await loadImage('images/mycelium-map.jpg');
+  pixelDensity(Math.min(1.5, displayDensity()));
+  frameRate(60);
   build();
 }
 
 function build() {
+  W0 = width; H0 = height;
   U = height / 1200;
-  noiseSeed(floor(random(100000)));
-  updateCamera();
-  buildCaps();
-  startMycelium();
-  background(...BG);
-}
-
-function windowResized() {
-  resizeCanvas(...posterCanvasSize());
-  if (gmap) build();
+  generate();
 }
 
 function keyPressed() {
-  if (key === 'r' || key === 'R') build();
-  if (key === 's' || key === 'S') saveCanvas('mycelium', 'png');
+  if (key === 'r' || key === 'R') generate();
+  if (key === 's' || key === 'S') saveCanvas('seed-globe', 'png');
+  if (key === 'f' || key === 'F') showFps = !showFps;
 }
 
-function mousePressed() {
-  if (!gmap) return;
-  // plant new mycelium where you click
-  const b = toSheet(mouseX, mouseY);
-  idleFrames = 0;
-  for (let k = 0; k < 3; k++) addTip(b.x, b.y, random(TWO_PI), random(8, 14));
+const ease = (q) => { q = constrain(q, 0, 1); return q * q * (3 - 2 * q); };
+
+function randomDir() {
+  const z = random(-1, 1), a = random(TWO_PI), q = Math.sqrt(1 - z * z);
+  return [Math.cos(a) * q, Math.sin(a) * q, z];
 }
+
+// ─────────────────────────────────────────────
+// A NEW HEAD
+// ─────────────────────────────────────────────
+
+// a new main head; its filaments start growing after `delay` seconds
+function newMain(delay) {
+  const fresh = umbels.length === 0;
+  if (fresh) umbels = [];
+  for (let f = 0; f < FIL; f++) {
+    const d = randomDir();
+    fdx[f] = d[0]; fdy[f] = d[1]; fdz[f] = d[2];
+    const ax = Math.abs(d[0]) < 0.9 ? 1 : 0, ay = 1 - ax;
+    let ux = -d[2] * ay, uy = d[2] * ax, uz = d[0] * ay - d[1] * ax;
+    const ul = Math.hypot(ux, uy, uz) || 1;
+    ux /= ul; uy /= ul; uz /= ul;
+    f1x[f] = ux; f1y[f] = uy; f1z[f] = uz;
+    f2x[f] = d[1] * uz - d[2] * uy; f2y[f] = d[2] * ux - d[0] * uz; f2z[f] = d[0] * uy - d[1] * ux;
+    flay[f] = LAYERS[floor(random(LAYERS.length))] * random(0.96, 1.04);
+    fcurl[f] = CURL * random(0.4, 1.4);
+    fph[f] = random(TWO_PI); fw1[f] = random(0.4, 1); fw2[f] = random(0.3, 0.9);
+    fex[f] = fey[f] = fvx[f] = fvy[f] = 0;
+    fg[f] = 0; fwait[f] = delay + Math.pow(Math.random(), 1.5) * MAIN_GROW;   // they grow out one after another, slowly filling up
+    fglow[f] = fflash[f] = 0;
+    ftx[f] = fty[f] = -9999;
+    // the umbel (made once; flying seeds and small clusters keep using these shapes)
+    if (!fresh) continue;
+    const n = floor(random(SPOKES[0], SPOKES[1] + 1));
+    const R = random(UMBEL_R[0], UMBEL_R[1]) * (flay[f] > 0.9 ? 1 : 0.75);
+    const u = new Float32Array(n * 4);
+    for (let i = 0; i < n; i++) {
+      const th = ((i + random(-0.25, 0.25)) / n) * TWO_PI;
+      const r = R * random(0.8, 1.05);
+      u[i * 4] = Math.cos(th); u[i * 4 + 1] = Math.sin(th); u[i * 4 + 2] = r; u[i * 4 + 3] = r * random(0.25, 0.5);
+    }
+    umbels.push(u);
+  }
+  mainAge = 0; mainState = 'grow';
+}
+
+function generate() {
+  umbels = [];
+  heir = null; mainVis = 0;
+  newMain(START_EMPTY);
+  seeds = []; pulses = []; blown = 0; clusters = []; hov.key = null; hov.prog = 0;
+}
+
+// ─────────────────────────────────────────────
+// SHAPE — the globe and the head morph together (from Team 3)
+// ─────────────────────────────────────────────
+
+function deform(x, y, z) {
+  const r = Math.hypot(x, y, z) || 1;
+  const nx = x / r, ny = y / r, nz = z / r;
+  let k = 1 + S.lump * (Math.sin(S.f * nx + t * 0.5) * Math.cos(S.f * ny - t * 0.4) + 0.5 * Math.sin(S.f * nz + t * 0.3));
+  k *= 1 - S.pinch * Math.exp(-ny * ny * 10);
+  Dp.x = x * S.sx * k; Dp.y = y * S.sy * k; Dp.z = z * S.sz * k;
+}
+
+function updateShape(dt) {
+  shapeT += dt * (1 + 2 * activity);
+  if (shapeT > SHAPE_HOLD + SHAPE_MORPH) {
+    shapeT = 0;
+    shapeA = shapeB;
+    do { shapeB = floor(random(SHAPES.length)); } while (shapeB === shapeA);
+  }
+  const u = ease((shapeT - SHAPE_HOLD) / SHAPE_MORPH);
+  const A = SHAPES[shapeA], B = SHAPES[shapeB];
+  for (const k of ['sx', 'sy', 'sz', 'lump', 'f', 'pinch']) S[k] = lerp(A[k], B[k], u);
+}
+
+// ─────────────────────────────────────────────
+// PEOPLE
+// ─────────────────────────────────────────────
+
+function updatePeople() {
+  const now = [];
+  const blobs = poster.blobs;
+  if (blobs && blobs.length) {
+    for (const b of blobs) now.push({ x: b.x <= 1.5 ? b.x * width : b.x, y: b.y <= 1.5 ? b.y * height : b.y });
+  } else {
+    now.push({ x: poster.position.x, y: poster.position.y });
+  }
+  for (const p of now) {
+    let best = null, bd = (120 * U) ** 2;
+    for (const o of people) {
+      const d = (o.x - p.x) ** 2 + (o.y - p.y) ** 2;
+      if (d < bd) { bd = d; best = o; }
+    }
+    p.vx = best ? best.vx * 0.6 + (p.x - best.x) * 0.4 : 0;
+    p.vy = best ? best.vy * 0.6 + (p.y - best.y) * 0.4 : 0;
+    p.sx = best ? best.sx + (p.x - best.sx) * 0.08 : p.x;
+    p.sy = best ? best.sy + (p.y - best.sy) * 0.08 : p.y;
+  }
+  people = now;
+  let m = 0;
+  for (const p of people) m = Math.max(m, Math.hypot(p.vx, p.vy));
+  activity += (constrain(m / (8 * U), 0, 1) - activity) * 0.05;
+}
+
+// ─────────────────────────────────────────────
+// 3D — origin in the middle of the poster, y down, z toward the viewer
+// ─────────────────────────────────────────────
+
+function project(x, y, z) {
+  const x1 = x * cY + z * sY;
+  const z1 = -x * sY + z * cY;
+  const y1 = y * cP - z1 * sP;
+  const z2 = y * sP + z1 * cP;
+  const f = FOCAL * U;
+  const s = (f / Math.max(f - z2, f * 0.2)) * zoom;
+  P.x = width / 2 + x1 * s; P.y = height / 2 + y1 * s; P.s = s;
+  P.d = constrain(0.5 + z2 / (2 * GLOBE_R * U), 0, 1);
+}
+
+const bandOf = (d) => Math.min(BANDS - 1, Math.max(0, (d * BANDS) | 0));
+
+// ─────────────────────────────────────────────
 
 function draw() {
-  if (!gmap) return; // still loading
+  if (width !== W0 || height !== H0) build();
+  const now = millis() * 0.001;
+  const dt = Math.min(0.05, Math.max(0, now - lastT));
+  lastT = now;
+  t = now;
+  tw += dt * (1 + activity * 2);
+  updatePeople();
+  updateShape(dt);
 
-  const pos = poster.position;
-  // movement speed (smoothed) drives the breathing and the trails
-  const v = dist(pos.x, pos.y, prevX, prevY);
-  prevX = pos.x;
-  prevY = pos.y;
-  mouseSpeed = lerp(mouseSpeed, min(v, 80), 0.06);
-  breathPhase += BREATH_BASE + mouseSpeed * BREATH_MOUSE;
+  // camera: the closest person brings it near, everyone's side turns it
+  let top = 1, sumX = 0;
+  for (const p of people) { top = Math.min(top, p.sy / height); sumX += p.sx; }
+  near += (constrain(1 - top, 0, 1) - near) * 0.03;
+  zoom = lerp(ZOOM_FAR, ZOOM_NEAR, ease(near)) * (1 + 0.012 * Math.sin(t * 0.7));
+  const side = constrain((sumX / Math.max(1, people.length) / width) * 2 - 1, -1, 1);
+  yaw += (side * YAW_MAX + t * AUTO_SPIN - yaw) * 0.03;
+  const pitch = 0.22 + 0.1 * Math.sin(t * 0.06);
+  cY = Math.cos(yaw); sY = Math.sin(yaw);
+  cP = Math.cos(pitch); sP = Math.sin(pitch);
 
-  // nobody moving for a while: the camera takes over and drifts by itself
-  if (v > 5) lastMove = millis();
-  const idle = isIdle = millis() - lastMove > IDLE_AFTER;
-  idleBlend = lerp(idleBlend, idle ? 1 : 0, idle ? 0.005 : 0.05); // ease in slowly, hand back quickly
-  const tt = millis() * 0.0001;
-  const driftX = (noise(tt, 11) - 0.5) * 2 * IDLE_DRIFT + 0.25 * sin(tt * 3.1);
-  const driftY = (noise(tt, 77) - 0.5) * 2 * IDLE_DRIFT + 0.25 * sin(tt * 2.3);
-
-  // smoothed viewer direction moves the camera
-  const vx = constrain((pos.x - width / 2) / (width / 2), -1, 1);
-  const vy = constrain((pos.y - height / 2) / (height / 2), -1, 1);
-  px = lerp(px, lerp(vx, constrain(driftX, -1, 1), idleBlend), 0.06);
-  py = lerp(py, lerp(vy, constrain(driftY, -1, 1), idleBlend), 0.06);
-  breatheCamera();
-  updateCamera();
-
-  // motion trails: fade the last frame into a dark warm grey
-  noStroke();
-  fill(...BG, map(mouseSpeed, 0, 30, TRAIL_CALM, TRAIL_FAST, true));
-  rect(0, 0, width, height);
-
-  drawCaps();            // back layer
-  restGrow(pos);         // resting cursor sprouts roots
-  growMycelium();        // middle layer
-  drawRoots();
-}
-
-// ─────────────────────────────────────────────
-// 3D CAMERA
-// World: origin at the centre of the screen, y down, z toward the viewer.
-// The roots lie around z = 0, the caps behind them.
-// ─────────────────────────────────────────────
-
-// the camera breathes like a living thing while the visitor moves.
-// Movement wakes it up; when the movement stops, its breathing slows down and
-// it settles back to rest, holding still.
-function breatheCamera() {
-  const awake = constrain(mouseSpeed / CAM_BREATH_WAKE, 0, 1);
-  // wakes up quickly, calms down slowly
-  camLife = lerp(camLife, awake, awake > camLife ? 0.05 : 0.02);
-  // the breath only moves on while the camera is awake, so it truly stops
-  camPhase += CAM_BREATH_RATE * camLife;
-}
-
-function updateCamera() {
-  // breath shape: quicker in-breath, longer out-breath, never quite regular
-  const irregular = 0.85 + 0.3 * noise(camPhase * 0.3, 500);
-  const br = sin(camPhase + 0.4 * sin(camPhase)) * irregular;  // -1 .. 1
-  const sway = noise(camPhase * 0.5, 900) - 0.5;                // slow wandering
-  const life = camLife;
-
-  // far things shift with the viewer, near things against: real parallax.
-  // Up/down tilts so the top brings the caps closer, and the top zooms in.
-  // On top of that the breath: drift in on the in-breath, nod, sway and roll.
-  const yaw = -px * CAM_YAW + life * CAM_BREATH_SWAY * 2 * sway;
-  const pitch = -py * CAM_PITCH + life * CAM_BREATH_SWAY * br;
-  const roll = life * CAM_BREATH_ROLL * sin(camPhase * 0.5 + 1.3);
-  dolly = life * CAM_BREATH_DOLLY * U * (0.5 + 0.5 * br);
-  zoom = map(py, -1, 1, ZOOM_TOP, ZOOM_BOTTOM);
-  cosY = cos(yaw); sinY = sin(yaw);
-  cosP = cos(pitch); sinP = sin(pitch);
-  cosR = cos(roll); sinR = sin(roll);
-
-  // transform of the flat depth z = 0, used to find where the mouse points among the roots
-  project(0, 0, 0);
-  const e = P.x, f = P.y;
-  project(100, 0, 0);
-  const a = (P.x - e) / 100, b = (P.y - f) / 100;
-  project(0, 100, 0);
-  const c = (P.x - e) / 100, d = (P.y - f) / 100;
-  const det = a * d - b * c;
-  sheet = { a, b, c, d, e, f, ia: d / det, ib: -b / det, ic: -c / det, id: a / det };
-}
-
-// world point -> screen; result in P (x, y and perspective scale s)
-function project(x, y, z) {
-  const x1 = x * cosY + z * sinY;
-  const z1 = -x * sinY + z * cosY;
-  const y1 = y * cosP - z1 * sinP;
-  const z2 = y * sinP + z1 * cosP;
-  const f = FOCAL * U;
-  const s = (f / max(f - z2 - dolly, 1)) * zoom;   // dolly: camera moved closer
-  const sx = x1 * s, sy = y1 * s;
-  P.x = width / 2 + sx * cosR - sy * sinR;           // roll around the view axis
-  P.y = height / 2 + sx * sinR + sy * cosR;
-  P.s = s;
-}
-
-// screen point -> mycelium buffer point
-function toSheet(sx, sy) {
-  const dx = sx - sheet.e, dy = sy - sheet.f;
-  const wx = sheet.ia * dx + sheet.ic * dy;
-  const wy = sheet.ib * dx + sheet.id * dy;
-  return { x: wx + width / 2 + M, y: wy + height / 2 + M };
-}
-
-// ─────────────────────────────────────────────
-// BACK LAYER — oyster-mushroom caps in 3D
-// ─────────────────────────────────────────────
-
-function buildCaps() {
-  // a cluster like the reference photo: big caps far back and high,
-  // small caps close to the viewer and low, all stems meeting at the bottom
-  stemBase = { x: 0, y: 700 * U, z: -280 * U };
-  const layout = [
-    // x,   y,    z,    R,   span, turn
-    [-60, 120, -620, 520, 1.35, -0.25],
-    [170, 10, -520, 330, 1.15, 0.4],
-    [-170, 300, -420, 290, 1.1, -0.45],
-    [110, 340, -330, 250, 1.05, 0.3],
-    [-70, 480, -230, 200, 1.0, -0.2],
-    [150, 560, -150, 150, 0.95, 0.45],
-    [-150, 620, -80, 110, 0.9, -0.5],
-  ];
-  caps = layout.map(([x, y, z, R, span, turn], k) => ({
-    x: (x + random(-20, 20)) * U,
-    y: (y + random(-20, 20)) * U,
-    z: z * U,
-    R: R * random(0.9, 1.1) * U,
-    span: PI * span,
-    turn: turn + random(-0.1, 0.1),   // turned left/right around its stem
-    tilt: random(0.35, 0.6),          // leaning back
-    cup: random(0.18, 0.3),           // how much the rim curls toward you
-    seed: random(1000),
-    phase: k * 0.9,                   // each cap breathes a little later
-  }));
-}
-
-// a point on a cap: angle a in the fan (0 = up), radius r -> screen (P)
-function capPoint(c, a, r, R) {
-  const lx = sin(a) * r;
-  const ly = -cos(a) * r;
-  const lz = c.cup * (r / R) * (r / R) * R;          // rim curls toward you
-  const ct = cos(c.tilt), st = sin(c.tilt);          // lean back
-  const y1 = ly * ct - lz * st;
-  const z1 = ly * st + lz * ct;
-  const cr = cos(c.turn), sr = sin(c.turn);          // turn around the stem
-  const x2 = lx * cr + z1 * sr;
-  const z2 = -lx * sr + z1 * cr;
-  project(c.x + x2, c.y + y1, c.z + z2);
-}
-
-function drawCaps() {
   const ctx = drawingContext;
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, width, height);
+
+  buildGlobe();
+  drawGlobe(ctx, false);       // back half
+  drawCore(ctx);
+  updateMain(dt);
+  updateHover(dt);
+  drawHead(ctx, dt);           // filaments, umbels and flying seeds, far to near
+  drawHoverRing(ctx);
+  drawGlobe(ctx, true);        // front half
+  drawPulses(ctx, dt);
+  if (SHOW_HUD) drawHud(ctx);
+
+  if (showFps) {
+    ctx.fillStyle = '#fff';
+    ctx.font = `${12 * U + 4}px monospace`;
+    ctx.fillText(`${frameRate().toFixed(0)} fps  seeds flying ${seeds.length}  clusters ${clusters.length}  blown ${blown}  shape ${SHAPES[shapeA].name} > ${SHAPES[shapeB].name}`, 10, height - 10);
+  }
+}
+
+// ─────────────────────────────────────────────
+// THE HEAD — filaments (Team 5) ending in umbels (Team 3)
+// ─────────────────────────────────────────────
+
+function drawHead(ctx, dt) {
+  const fil = [], spk = [], dot = [];
+  for (let k = 0; k < BANDS; k++) { fil.push(new Path2D()); spk.push(new Path2D()); dot.push(new Path2D()); }
+  const K = FIL_SEG, R0 = GLOBE_R * U, TR = TOUCH_R * U, TR2 = TR * TR, BR = BLOOM_R * U;
+
+  for (let f = 0; f < FIL; f++) {
+    // grow (or wait to grow back); an old head withers instead and lets some seeds go
+    if (mainState === 'wither') {
+      if (fwait[f] > 0) fwait[f] -= dt;
+      else if (fg[f] > 0) {
+        if (fg[f] >= 1 && Math.random() < RELEASE) spawnSeed(fwx[f], fwy[f], fwz[f], f, { vx: 0, vy: 0 });
+        fg[f] = Math.max(0, fg[f] - dt / 2.5);
+      }
+    } else if (fg[f] < 1) {
+      if (fwait[f] > 0) fwait[f] -= dt;
+      else fg[f] = Math.min(1, fg[f] + dt / GROW_TIME);
+    }
+
+    // people sweep the tips along; walking fast blows the seed off; standing near makes it bloom
+    let close = 0;
+    for (const p of people) {
+      const dx = ftx[f] - p.x, dy = fty[f] - p.y, d2 = dx * dx + dy * dy;
+      if (d2 < TR2) {
+        const k = 1 - Math.sqrt(d2) / TR;
+        fvx[f] += p.vx * k * WIND; fvy[f] += p.vy * k * WIND;
+        const sp = Math.hypot(p.vx, p.vy) / (BLOW_SPEED * U);
+        if (fg[f] >= 1 && sp > 1 && Math.random() < k * Math.min(1, sp - 1) * BLOW) blowOff(f, p);
+      }
+      const ds = Math.hypot(ftx[f] - p.sx, fty[f] - p.sy);
+      if (ds < BR) close = Math.max(close, 1 - ds / BR);
+    }
+    fglow[f] += (close - fglow[f]) * 0.06;
+    fflash[f] = Math.max(0, fflash[f] - dt * 1.2);
+    fvx[f] = (fvx[f] - fex[f] * SPRING) * DAMP; fvy[f] = (fvy[f] - fey[f] * SPRING) * DAMP;
+    fex[f] = constrain(fex[f] + fvx[f], -3, 3); fey[f] = constrain(fey[f] + fvy[f], -3, 3);
+
+    const g = ease(fg[f]);
+    if (g <= 0.01) { ftx[f] = fty[f] = -9999; continue; }
+
+    // its length: out to its shell, in the globe's current shape
+    deform(fdx[f] * R0 * flay[f], fdy[f] * R0 * flay[f], fdz[f] * R0 * flay[f]);
+    const L = Math.hypot(Dp.x, Dp.y, Dp.z) - CORE_R * U;
+    const seg = (L * g * (1 + 0.03 * Math.sin(t * 0.5 + fph[f]))) / K;
+
+    // the filament: curls a little more toward its tip, in its own rhythm
+    let hx = fdx[f], hy = fdy[f], hz = fdz[f];
+    let x = hx * CORE_R * U, y = hy * CORE_R * U, z = hz * CORE_R * U;
+    const o = f * (K + 1) * 2;
+    project(x, y, z);
+    FPTS[o] = P.x; FPTS[o + 1] = P.y;
+    for (let k = 1; k <= K; k++) {
+      const s = k / K, c = fcurl[f] * 0.12 * Math.pow(s, 1.4);
+      const c1 = c * Math.sin(tw * fw1[f] + fph[f] + k * 0.35);
+      const c2 = c * Math.cos(tw * fw2[f] + fph[f] * 1.7 + k * 0.28);
+      const sw = s * s * 0.12;
+      hx += f1x[f] * c1 + f2x[f] * c2 + fex[f] * sw;
+      hy += f1y[f] * c1 + f2y[f] * c2 + fey[f] * sw;
+      hz += f1z[f] * c1 + f2z[f] * c2;
+      // keep pulling back toward its own direction, so it ends on its shell
+      hx += (fdx[f] - hx) * 0.15; hy += (fdy[f] - hy) * 0.15; hz += (fdz[f] - hz) * 0.15;
+      const hl = Math.hypot(hx, hy, hz) || 1;
+      hx /= hl; hy /= hl; hz /= hl;
+      x += hx * seg; y += hy * seg; z += hz * seg;
+      project(x, y, z);
+      FPTS[o + k * 2] = P.x; FPTS[o + k * 2 + 1] = P.y;
+    }
+    ftx[f] = P.x; fty[f] = P.y;
+    fwx[f] = x; fwy[f] = y; fwz[f] = z;
+    const tipD = P.d, tipS = P.s;
+    const path = fil[bandOf(tipD * 0.7 + 0.15)];
+    path.moveTo(FPTS[o], FPTS[o + 1]);
+    for (let k = 1; k <= K; k++) path.lineTo(FPTS[o + k * 2], FPTS[o + k * 2 + 1]);
+
+    // the umbel at the tip: opens once the filament is out, more when someone is near
+    const hv = hov.key === 'm' + f ? hov.prog : 0;
+    const open = ease((fg[f] - 0.7) / 0.3) * (1 + 0.5 * fglow[f] + 0.4 * fflash[f] + HOVER_SWELL * hv) * U;
+    if (open > 0.02) {
+      const b = Math.min(BANDS - 1, bandOf(tipD) + Math.round((fglow[f] + fflash[f] + hv * 3) * 2));
+      umbel(spk[b], dot[b], umbels[f], ftx[f], fty[f], x, y, z,
+        f1x[f], f1y[f], f1z[f], f2x[f], f2y[f], f2z[f], fdx[f], fdy[f], fdz[f], open, tipS);
+    }
+  }
+
+  drawClusters(fil, spk, dot, dt);
+
+  // flying seeds: rise, flutter and turn, a short stalk hanging under each
+  for (let i = seeds.length - 1; i >= 0; i--) {
+    const s = seeds[i];
+    s.age += dt;
+    s.vx *= 1 - dt * 0.8; s.vz *= 1 - dt * 0.8;
+    s.vy += (-RISE * U - s.vy) * dt * 0.6;
+    s.x += (s.vx + Math.sin(s.age * 1.7 + s.ph) * FLUTTER * U) * dt;
+    s.y += s.vy * dt;
+    s.z += (s.vz + Math.cos(s.age * 1.3 + s.ph) * FLUTTER * U * 0.6) * dt;
+    s.a += s.spin * dt;
+    project(s.x, s.y, s.z);
+    // some seeds land and grow into a new cluster
+    if (s.land > 0 && s.age > s.land && tryLand(s)) {
+      seeds[i] = seeds[seeds.length - 1]; seeds.pop(); continue;
+    }
+    if (s.age > SEED_LIFE || P.y < -60 * U || P.x < -80 * U || P.x > width + 80 * U) {
+      seeds[i] = seeds[seeds.length - 1]; seeds.pop(); continue;
+    }
+    // it tips and turns as it floats: the umbel faces up, wobbling
+    let nx = Math.sin(s.a) * 0.35, ny = -1, nz = Math.cos(s.a * 0.8) * 0.35;
+    const nl = Math.hypot(nx, ny, nz); nx /= nl; ny /= nl; nz /= nl;
+    let ux = 1, uy = nx, uz = 0;                   // a side direction across it
+    const ud = ux * nx + uy * ny + uz * nz;
+    ux -= ud * nx; uy -= ud * ny; uz -= ud * nz;
+    const ul = Math.hypot(ux, uy, uz); ux /= ul; uy /= ul; uz /= ul;
+    const vx = ny * uz - nz * uy, vy = nz * ux - nx * uz, vz = nx * uy - ny * ux;
+    const sx = P.x, sy = P.y, ss = P.s, hv = hov.key === s ? hov.prog : 0;
+    const b = Math.min(BANDS - 1, bandOf(P.d) + Math.round(hv * 6));
+    s.px = sx; s.py = sy;
+    const fade = 1 - ease((s.age - (SEED_LIFE - 2)) / 2);
+    umbel(spk[b], dot[b], umbels[s.f], sx, sy, s.x, s.y, s.z, ux, uy, uz, vx, vy, vz, nx, ny, nz, U * fade * (1 + HOVER_SWELL * hv), ss);
+    // the stalk with its seed at the end
+    const L = 22 * U * fade, path = fil[b];
+    path.moveTo(sx, sy);
+    for (let k = 1; k <= 4; k++) {
+      const q = k / 4, bend = Math.sin(s.age * 2 + s.ph + q * 2) * 4 * U * q;
+      project(s.x - nx * L * q + ux * bend, s.y - ny * L * q + uy * bend, s.z - nz * L * q + uz * bend);
+      path.lineTo(P.x, P.y);
+    }
+    dot[b].moveTo(P.x, P.y); dot[b].lineTo(P.x + 0.01, P.y);
+  }
+
   ctx.save();
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-
-  // stems first, so the caps cover them
-  project(stemBase.x, stemBase.y, stemBase.z);
-  const bx = P.x, by = P.y;
-  for (const c of caps) {
-    project(c.x, c.y, c.z);
-    ctx.strokeStyle = 'rgb(48,48,48)';
-    ctx.lineWidth = c.R * 0.1 * P.s;
-    ctx.beginPath();
-    ctx.moveTo(P.x, P.y);
-    ctx.lineTo(bx, by);
-    ctx.stroke();
+  for (let k = 0; k < BANDS; k++) {   // far first, near on top
+    const d = k / (BANDS - 1);
+    let g = Math.round(55 + 150 * d);
+    ctx.strokeStyle = `rgb(${g},${g},${g})`;
+    ctx.lineWidth = (0.45 + 0.5 * d) * U * zoom;
+    ctx.stroke(fil[k]);
+    g = Math.round(70 + 175 * d);
+    ctx.strokeStyle = `rgb(${g},${g},${g})`;
+    ctx.lineWidth = (0.4 + 0.4 * d) * U * zoom;
+    ctx.stroke(spk[k]);
+    g = Math.round(95 + 160 * d);
+    ctx.strokeStyle = `rgb(${g},${g},${g})`;
+    ctx.lineWidth = (1.6 + 2.2 * d) * U * zoom;     // round dots: tiny round-capped strokes
+    ctx.stroke(dot[k]);
   }
-
-  for (const c of caps) drawCap(ctx, c); // far to near
   ctx.restore();
 }
 
-function drawCap(ctx, c) {
-  const b = sin(breathPhase - c.phase);       // this cap's breath, -1 .. 1
-  const R = c.R * (1 + 0.05 * b);
-  const a0 = -c.span / 2, a1 = c.span / 2;
-  const rim = (a) =>
-    R * (0.82 + 0.28 * noise(cos(a * 3) + c.seed, sin(a * 3) + c.seed, breathPhase * 0.15));
-  // far caps are dimmer: depth haze
-  const haze = map(c.z, -620 * U, -80 * U, 0.55, 1, true);
-  project(c.x, c.y, c.z);
-  const s0 = P.s;
-
-  // rim outline points
-  const RIM_N = 70;
-  const rimPts = [];
-  for (let i = 0; i <= RIM_N; i++) {
-    const a = lerp(a0, a1, i / RIM_N);
-    capPoint(c, a, rim(a), R);
-    rimPts.push(P.x, P.y);
-  }
-
-  // dark body, so caps in front hide caps behind
-  project(c.x, c.y, c.z);
-  ctx.fillStyle = `rgb(${BG[0] - 6},${BG[1] - 5},${BG[2] - 4})`;
-  ctx.beginPath();
-  ctx.moveTo(P.x, P.y);
-  for (let i = 0; i < rimPts.length; i += 2) ctx.lineTo(rimPts[i], rimPts[i + 1]);
-  ctx.closePath();
-  ctx.fill();
-
-  // gills: long, half and short, slightly wavy, swaying with the breath
-  const n = floor(R / U * 0.75);
-  const g = floor(215 * haze);
-  ctx.strokeStyle = `rgb(${g},${g},${g})`;
-  ctx.lineWidth = max(0.5, 0.9 * s0);
-  ctx.beginPath();
-  for (let k = 0; k < n; k++) {
-    const a = lerp(a0 + 0.04, a1 - 0.04, k / (n - 1));
-    const start = k % 3 === 0 ? 0.08 : k % 3 === 1 ? 0.38 : 0.62;
-    const r1 = rim(a) * 0.95;
-    const bend = 0.05 * b * sin(k * 0.3 + c.seed);
-    for (let j = 0; j <= 5; j++) {
-      const u = j / 5;
-      const aa = a + bend * u + 0.012 * sin(u * 7 + k * 0.9);
-      capPoint(c, aa, lerp(R * start, r1, u), R);
-      if (j === 0) ctx.moveTo(P.x, P.y);
-      else ctx.lineTo(P.x, P.y);
-    }
-  }
-  ctx.stroke();
-
-  // thick dark rim with a thin light edge inside, like the reference
-  const rg = floor(95 * haze);
-  ctx.strokeStyle = `rgb(${rg},${rg},${rg})`;
-  ctx.lineWidth = R * 0.055 * s0;
-  ctx.beginPath();
-  for (let i = 0; i < rimPts.length; i += 2) {
-    if (i === 0) ctx.moveTo(rimPts[i], rimPts[i + 1]);
-    else ctx.lineTo(rimPts[i], rimPts[i + 1]);
-  }
-  ctx.stroke();
-
-  const hg = floor(235 * haze);
-  ctx.strokeStyle = `rgb(${hg},${hg},${hg})`;
-  ctx.lineWidth = max(0.6, 1.1 * s0);
-  ctx.beginPath();
-  for (let i = 0; i <= RIM_N; i++) {
-    const a = lerp(a0, a1, i / RIM_N);
-    capPoint(c, a, rim(a) * 0.965, R);
-    if (i === 0) ctx.moveTo(P.x, P.y);
-    else ctx.lineTo(P.x, P.y);
-  }
-  ctx.stroke();
-}
-
-// ─────────────────────────────────────────────
-// MIDDLE LAYER — mycelium steered by the hidden photo
-// ─────────────────────────────────────────────
-
-function startMycelium() {
-  bw = width + 2 * M;
-  bh = height + 2 * M;
-  segCount = 0;
-  rootAlpha = 1;
-  zSeed = random(1000);
-  cols = ceil(bw / CELL);
-  rows = ceil(bh / CELL);
-  grid = new Int32Array(cols * rows).fill(0);
-  tips = [];
-  anchors = [];
-  totalSteps = 0;
-  idleFrames = 0;
-  fading = 0;
-  startFrame = frameCount;
-  buildGrowthMap();
-
-  // main trunk from the brightest spot at the bottom, plus a few from the sides
-  const bottom = brightest((u) => [bw * lerp(0.3, 0.7, u), bh - 8]);
-  addTip(bottom[0], bottom[1], -HALF_PI, 26);
-  const left = brightest((u) => [8, bh * lerp(0.4, 0.95, u)]);
-  addTip(left[0], left[1], -0.4, 18);
-  const right = brightest((u) => [bw - 8, bh * lerp(0.3, 0.9, u)]);
-  addTip(right[0], right[1], PI + 0.4, 18);
-  const top = brightest((u) => [bw * lerp(0.15, 0.85, u), 8]);
-  addTip(top[0], top[1], HALF_PI, 14);
-}
-
-// the growth map, one value per grid cell (never drawn): either freshly
-// generated lightning (new bolts every restart) or the photo
-function buildGrowthMap() {
-  const g = createGraphics(cols, rows);
-  g.pixelDensity(1);
-  g.background(0);
-  if (MAP_SOURCE === 'photo' && mapImg) {
-    // cover the buffer, like CSS background-size: cover
-    const s = max(cols / mapImg.width, rows / mapImg.height);
-    const w = mapImg.width * s, h = mapImg.height * s;
-    g.image(mapImg, (cols - w) / 2, (rows - h) / 2, w, h);
-  } else {
-    drawLightning(g);
-  }
-  g.loadPixels();
-
-  let m = new Float32Array(cols * rows);
-  let lo = 1, hi = 0;
-  for (let i = 0; i < cols * rows; i++) {
-    const v = (g.pixels[i * 4] + g.pixels[i * 4 + 1] + g.pixels[i * 4 + 2]) / 765;
-    m[i] = v;
-    lo = min(lo, v);
-    hi = max(hi, v);
-  }
-  g.remove();
-
-  // stretch the contrast, then soften so strands can "feel" a vein nearby
-  for (let i = 0; i < m.length; i++) m[i] = constrain((m[i] - lo) / max(hi - lo, 0.001), 0, 1);
-  for (let pass = 0; pass < 2; pass++) m = blurMap(m);
-  gmap = m;
-}
-
-// lightning: a few bolts striking down from the top, each zig-zagging and
-// forking into thinner side branches. Drawn at grid size (1 px = 1 cell).
-function drawLightning(g) {
-  g.strokeCap(ROUND);
-  g.blendMode(LIGHTEST); // overlapping strokes keep the brightest value
-  for (let b = 0; b < BOLTS; b++) {
-    const x = cols * random(0.15, 0.85);
-    // main bolt aims at a point near the bottom, side bolts end sooner
-    const len = rows * (b === 0 ? random(0.95, 1.1) : random(0.5, 0.85));
-    bolt(g, x, -2, HALF_PI + random(-0.25, 0.25), len, b === 0 ? 3.2 : 2.2, 0);
+// one umbel at (wx, wy, wz): spokes opening in the plane (u, v), bowed along n
+function umbel(spk, dot, u, sx, sy, wx, wy, wz, ux, uy, uz, vx, vy, vz, nx, ny, nz, open, ps) {
+  const n = u.length / 4;
+  for (let i = 0; i < n; i++) {
+    const c = u[i * 4] * u[i * 4 + 2] * open, s = u[i * 4 + 1] * u[i * 4 + 2] * open, dm = u[i * 4 + 3] * open;
+    project(wx + c * ux + s * vx + dm * nx, wy + c * uy + s * vy + dm * ny, wz + c * uz + s * vz + dm * nz);
+    // gently bowed spoke
+    const mx = (sx + P.x) / 2, my = (sy + P.y) / 2, k = 0.12 * (i % 2 ? 1 : -1);
+    spk.moveTo(sx, sy);
+    spk.quadraticCurveTo(mx - (P.y - sy) * k, my + (P.x - sx) * k, P.x, P.y);
+    dot.moveTo(P.x, P.y); dot.lineTo(P.x + 0.01, P.y);
   }
 }
 
-function bolt(g, x, y, a, len, w, depth) {
-  const home = a;
-  let travelled = 0;
-  while (travelled < len && w > 0.4) {
-    // sharp zig-zags, always pulled back toward the bolt's own direction
-    a = home + random(-0.7, 0.7);
-    const step = random(2, 5);
-    const nx = x + cos(a) * step, ny = y + sin(a) * step;
-    // faint wide glow (lets strands nearby find the bolt), then the bright core
-    g.stroke(45);
-    g.strokeWeight(w * 5);
-    g.line(x, y, nx, ny);
-    g.stroke(255 * min(1, 0.45 + w / 3));
-    g.strokeWeight(w);
-    g.line(x, y, nx, ny);
-    x = nx;
-    y = ny;
-    travelled += step;
-    // fork: a thinner branch splits off and heads out sideways and down
-    if (depth < 3 && random() < 0.09) {
-      const side = random() < 0.5 ? -1 : 1;
-      bolt(g, x, y, home + side * random(0.4, 0.9), (len - travelled) * random(0.3, 0.7), w * 0.6, depth + 1);
-    }
-    w *= 0.997;
-  }
+// a seed comes off: it takes the walker's push and floats away
+function blowOff(f, p) {
+  spawnSeed(fwx[f], fwy[f], fwz[f], f, p);
+  fg[f] = 0;
+  fwait[f] = random(REGROW[0], REGROW[1]);
+  ftx[f] = fty[f] = -9999;
 }
 
-function blurMap(src) {
-  const out = new Float32Array(src.length);
-  for (let y = 0; y < rows; y++) {
-    for (let x = 0; x < cols; x++) {
-      let sum = 0, n = 0;
-      for (let j = -1; j <= 1; j++) {
-        for (let i = -1; i <= 1; i++) {
-          const gx = x + i, gy = y + j;
-          if (gx >= 0 && gy >= 0 && gx < cols && gy < rows) {
-            sum += src[gy * cols + gx];
-            n++;
-          }
-        }
-      }
-      out[y * cols + x] = sum / n;
-    }
-  }
-  return out;
-}
-
-function mapAt(x, y) {
-  const cx = floor(x / CELL), cy = floor(y / CELL);
-  if (cx < 0 || cy < 0 || cx >= cols || cy >= rows) return 0;
-  return gmap[cy * cols + cx];
-}
-
-// try points along a line, return the one on the brightest part of the photo
-function brightest(at) {
-  let best = at(0.5), bv = -1;
-  for (let i = 0; i < 40; i++) {
-    const p = at(random());
-    const v = mapAt(p[0], p[1]);
-    if (v > bv) { bv = v; best = p; }
-  }
-  return best;
-}
-
-function addTip(x, y, a, w, feather = false, sprout = false) {
-  if (tips.length >= MAX_TIPS) return;
-  tips.push({
-    x, y, a, home: a, w, id: nextId++, steps: 0,
-    feather, life: feather ? floor(random(3, 10)) : Infinity, sprout,
+// a flying seed at (x, y, z) with umbel number um, pushed by person p
+function spawnSeed(x, y, z, um, p) {
+  const k = 1 / (U * Math.max(0.5, zoom));
+  seeds.push({
+    f: um, x, y, z,
+    // the push from the screen, turned back into the head's own directions
+    vx: p.vx * 25 * k * cY * U + random(-10, 10) * U,
+    vy: p.vy * 25 * k * U - random(10, 30) * U,
+    vz: p.vx * 25 * k * sY * U + random(-10, 10) * U,
+    a: random(TWO_PI), spin: random(-1.2, 1.2), age: 0, ph: random(TWO_PI),
+    land: Math.random() < LAND_CHANCE ? random(LAND_AFTER[0], LAND_AFTER[1]) : 0,
   });
+  blown++;
 }
 
-// resting on one spot grows roots from it: the longer the rest, the more
-// shoots sprout and the thicker they get
-function restGrow(pos) {
-  if (dist(pos.x, pos.y, dwellX, dwellY) > DWELL_RADIUS * U) {
-    dwellX = pos.x;
-    dwellY = pos.y;
-    dwell = 0;
-    return;
-  }
-  dwell += deltaTime;
-  if (isIdle || dwell < DWELL_START) return; // nobody there: the camera drifts instead
+// ─────────────────────────────────────────────
+// NEW CLUSTERS — landed seeds grow into small dandelions of their own
+// ─────────────────────────────────────────────
 
-  const held = dwell - DWELL_START;
-  // a soft ring at the spot that grows while roots sprout, so the visitor sees it working
-  const ring = min(1, held / 3000);
-  noFill();
-  stroke(255, 60 + 120 * ring);
-  strokeWeight(1);
-  circle(dwellX, dwellY, (14 + 30 * ring) * U * (1 + 0.08 * sin(millis() * 0.008)));
-
-  // sprout more often and thicker the longer it rests
-  if (random() < min(0.6, 0.08 + held / 5000)) {
-    const b = toSheet(dwellX, dwellY);
-    const w = min(DWELL_MAX_W, 2 + held / 500);
-    addTip(b.x + random(-4, 4), b.y + random(-4, 4), random(TWO_PI), w, false, true);
-    // planting also stops a fade-out that has started
-    idleFrames = 0;
-    fading = 0;
-    rootAlpha = 1;
-  }
-}
-
-function growMycelium() {
-  // when everything has stopped growing: fade out and start again
-  if (tips.length === 0) idleFrames++;
-  if (idleFrames > 240) {
-    fading++;
-    rootAlpha = max(0, 1 - fading / 90);
-    if (fading > 90) startMycelium();
-    return;
-  }
-
-  const pos = poster.position;
-  const m = toSheet(pos.x, pos.y);
-
-  // keep the network alive: new side shoots sprout from existing strands
-  // (preferring bright parts of the photo) until the screen is full
-  const full =
-    totalSteps > (bw * bh) / 30 ||
-    segCount > MAX_SEGS * 0.85 ||
-    frameCount - startFrame > 60 * 120;
-  if (!full && tips.length < 40 && anchors.length > 0) {
-    let an = random(anchors);
-    for (let k = 0; k < 3; k++) {
-      const o = random(anchors);
-      if (mapAt(o.x, o.y) > mapAt(an.x, an.y)) an = o;
-    }
-    const side = random() < 0.5 ? -1 : 1;
-    addTip(an.x, an.y, an.a + side * random(0.6, 1.4), max(1.5, an.w * 0.6));
-  }
-
-  for (let i = tips.length - 1; i >= 0; i--) {
-    const t = tips[i];
-    const near = dist(t.x, t.y, m.x, m.y) < 220 * U;
-    // the photo sets the pace: fast on bright veins, slow in the dark.
-    // Near the visitor everything grows fast.
-    const pace = GROW_SPEED * (0.25 + 1.5 * mapAt(t.x, t.y));
-    const steps = near ? 3 : random() < pace ? 1 : 0;
-
-    for (let s = 0; s < steps; s++) {
-      if (!growTip(t, near && !t.sprout ? atan2(m.y - t.y, m.x - t.x) : null)) {
-        tips.splice(i, 1);
-        break;
-      }
-    }
-  }
-}
-
-// returns false when the tip dies
-function growTip(t, target) {
-  // wander, but keep pulling back toward its own direction (no circles)
-  t.a += (noise(t.x * 0.01, t.y * 0.01, t.id * 0.37) - 0.5) * 0.35;
-  let back = t.home - t.a;
-  back = atan2(sin(back), cos(back));
-  t.a += back * 0.025;
-
-  // follow the hidden photo: feel left and right, turn toward the brighter side
-  const PROBE = 14;
-  const mL = mapAt(t.x + cos(t.a - 0.6) * PROBE, t.y + sin(t.a - 0.6) * PROBE);
-  const mR = mapAt(t.x + cos(t.a + 0.6) * PROBE, t.y + sin(t.a + 0.6) * PROBE);
-  t.a += (mR - mL) * MAP_STEER;
-
-  // lean toward the visitor
-  if (target !== null) {
-    let diff = target - t.a;
-    diff = atan2(sin(diff), cos(diff));
-    t.a += diff * 0.06;
-  }
-
-  const step = 3;
-  const nx = t.x + cos(t.a) * step;
-  const ny = t.y + sin(t.a) * step;
-
-  const cx = floor(nx / CELL), cy = floor(ny / CELL);
-  if (cx < 0 || cy < 0 || cx >= cols || cy >= rows) return false;
-
-  // fuse into another strand (makes the net-like loops)
-  const owner = grid[cy * cols + cx];
-  const fused = t.steps > 10 && owner !== 0 && owner !== t.id && random() < 0.5;
-
-  if (!drawSegment(t.x, t.y, nx, ny, t.w)) return false;
-  markGrid(nx, ny, t.w, t.id);
-
-  t.x = nx;
-  t.y = ny;
-  t.steps++;
-  t.w *= 0.998;
-  totalSteps++;
-  if (fused) return false;
-
-  // feather shoots are short and do not branch further
-  if (t.feather) return t.steps < t.life;
-
-  if (t.steps % 8 === 0) anchors.push({ x: t.x, y: t.y, a: t.a, w: t.w });
-
-  // strands starve in the dark parts of the photo
-  const here = mapAt(t.x, t.y);
-  if (t.steps > 20 && here < 0.12 && random() < 0.04) return false;
-
-  // branch, more often on bright veins
-  if (t.w > 1.1 && t.steps > 4 && random() < 0.04 + 0.08 * here) {
-    const side = random() < 0.5 ? -1 : 1;
-    addTip(t.x, t.y, t.a + side * random(0.35, 0.8), t.w * 0.7, false, t.sprout);
-    t.w *= 0.9;
-  }
-
-  // thin ends grow feathery side shoots, like frost
-  if (t.w < 2.2 && random() < FEATHER) {
-    const side = random() < 0.5 ? -1 : 1;
-    addTip(t.x, t.y, t.a + side * random(0.5, 1.1), max(0.7, t.w * 0.7), true);
-  }
-  return t.w > 0.6;
-}
-
-function markGrid(x, y, w, id) {
-  const r = max(0, floor(w / 2 / CELL));
-  const cx = floor(x / CELL), cy = floor(y / CELL);
-  for (let j = -r; j <= r; j++) {
-    for (let i = -r; i <= r; i++) {
-      const gx = cx + i, gy = cy + j;
-      if (gx >= 0 && gy >= 0 && gx < cols && gy < rows) grid[gy * cols + gx] = id;
-    }
-  }
-}
-
-// depth of the roots at a point of the grid: a smooth hilly field, so strands
-// that meet in the grid also meet in 3D
-function rootZ(x, y) {
-  const n = noise(x * 0.0035 + zSeed, y * 0.0035 + zSeed);
-  return map(n, 0.25, 0.75, ROOT_BACK, ROOT_FRONT, true) * U;
-}
-
-// grid point -> world point (stored in W)
-const W = { x: 0, y: 0, z: 0 };
-function toWorld(x, y) {
-  W.x = x - M - width / 2;
-  W.y = y - M - height / 2;
-  W.z = rootZ(x, y);
-}
-
-// store one root segment in 3D; returns false when the store is full
-function drawSegment(x0, y0, x1, y1, w) {
-  if (segCount >= MAX_SEGS) return false;
-  const i = segCount * 7;
-  toWorld(x0, y0);
-  segs[i] = W.x; segs[i + 1] = W.y; segs[i + 2] = W.z;
-  toWorld(x1, y1);
-  segs[i + 3] = W.x; segs[i + 4] = W.y; segs[i + 5] = W.z;
-  segs[i + 6] = w;
-  segCount++;
+// a seed tries to land where it is: on the poster, outside the big head, apart from other clusters
+function tryLand(s) {
+  if (clusters.length >= MAX_CLUSTERS) return false;
+  const m = 50 * U;
+  if (P.x < m || P.x > width - m || P.y < m || P.y > height - m) return false;
+  if (Math.hypot(s.x, s.y, s.z) < GLOBE_R * U * 1.05) return false;
+  const R = random(CLUSTER_R[0], CLUSTER_R[1]) * U;
+  for (const c of clusters) if (Math.hypot(c.x - s.x, c.y - s.y, c.z - s.z) < (c.R + R) * 1.1) return false;
+  makeCluster(s.x, s.y, s.z, R, s.f);
   return true;
 }
 
-// draw every root segment in perspective. Segments are grouped by line width
-// and depth shade, so the whole network costs only a few stroke calls.
-function drawRoots() {
-  const ctx = drawingContext;
-  const paths = new Map();
-  const zRange = (ROOT_FRONT - ROOT_BACK) * U;
-  const wave = ROOT_BREATH * U;
-
-  for (let k = 0; k < segCount; k++) {
-    const i = k * 7;
-    // roots slowly rise and sink with the breath
-    const z0 = segs[i + 2] + wave * sin(breathPhase * 0.7 + segs[i + 1] * 0.01);
-    const z1 = segs[i + 5] + wave * sin(breathPhase * 0.7 + segs[i + 4] * 0.01);
-    project(segs[i], segs[i + 1], z0);
-    const x0 = P.x, y0 = P.y, s0 = P.s;
-    project(segs[i + 3], segs[i + 4], z1);
-
-    const w = segs[i + 6] * (s0 + P.s) * 0.5;      // near roots look thicker
-    const wi = min(24, round(w * 2));               // width in half pixels
-    const depth = constrain((z0 - ROOT_BACK * U) / zRange, 0, 1);
-    const shade = depth < 0.33 ? 0 : depth < 0.66 ? 1 : 2; // far, middle, near
-    const key = shade * 100 + wi;
-
-    let path = paths.get(key);
-    if (!path) { path = new Path2D(); paths.set(key, path); }
-    path.moveTo(x0, y0);
-    path.lineTo(P.x, P.y);
+// a new small dandelion at (x, y, z); all its seeds carry umbel shape um
+function makeCluster(x, y, z, R, um) {
+  const n = floor(random(CLUSTER_FIL[0], CLUSTER_FIL[1] + 1));
+  const fils = [];
+  for (let i = 0; i < n; i++) {
+    const d = randomDir();
+    const ax = Math.abs(d[0]) < 0.9 ? 1 : 0, ay = 1 - ax;
+    let ux = -d[2] * ay, uy = d[2] * ax, uz = d[0] * ay - d[1] * ax;
+    const ul = Math.hypot(ux, uy, uz) || 1;
+    ux /= ul; uy /= ul; uz /= ul;
+    fils.push({
+      dx: d[0], dy: d[1], dz: d[2], ux, uy, uz,
+      vx: d[1] * uz - d[2] * uy, vy: d[2] * ux - d[0] * uz, vz: d[0] * uy - d[1] * ux,
+      len: random(0.7, 1), curl: CURL * random(0.4, 1.4), ph: random(TWO_PI), w1: random(0.4, 1), w2: random(0.3, 0.9),
+      g: 0, wait: random(0.3, 3), um,                  // all its seeds carry the shape of the one that landed
+      ex: 0, ey: 0, evx: 0, evy: 0, glow: 0,
+      tx: -9999, ty: -9999, wx: 0, wy: 0, wz: 0,
+    });
   }
+  clusters.push({ x, y, z, R, age: 0, life: random(CLUSTER_LIFE[0], CLUSTER_LIFE[1]), flash: 1, fils });
+}
 
+// ─────────────────────────────────────────────
+// LIFE CYCLE — the main head grows, ages, withers, and a new one takes its place
+// ─────────────────────────────────────────────
+
+function updateMain(dt) {
+  mainAge += dt;
+  let sum = 0;
+  for (let f = 0; f < FIL; f++) sum += fg[f];
+  // the core and the globe show up with the first filaments and fade with the last
+  mainVis += (Math.min(1, (sum / FIL) * 4) - mainVis) * 0.04;
+
+  if (mainState !== 'wither' && mainAge > MAIN_LIFE) {
+    // it gets old: wither, one filament after another
+    mainState = 'wither';
+    for (let f = 0; f < FIL; f++) fwait[f] = random(0, 8);
+    // the oldest small cluster will be the next main head
+    heir = null;
+    for (const c of clusters) if (c.age < c.life && (!heir || c.age > heir.age)) heir = c;
+    if (heir) heir.life = Infinity;
+  }
+  if (mainState !== 'wither') return;
+
+  if (heir && !clusters.includes(heir)) heir = null;
+  if (heir) {
+    // it drifts to the centre and swells
+    const k = Math.min(1, dt * 0.25);
+    heir.x -= heir.x * k; heir.y -= heir.y * k; heir.z -= heir.z * k;
+    heir.R += (GLOBE_R * U * 0.45 - heir.R) * k;
+    heir.flash = Math.max(heir.flash, 0.3);
+  }
+  // the old head is gone (and the heir has arrived): the new main head grows out of it
+  if (sum === 0 && (!heir || Math.hypot(heir.x, heir.y, heir.z) < 12 * U)) {
+    newMain(heir ? 0.5 : START_EMPTY);
+    if (heir) { heir.life = heir.age; heir = null; }   // the small one gives way to the big one
+  }
+}
+
+// ─────────────────────────────────────────────
+// HOVER — hold over one seed and it grows into a new cluster
+// ─────────────────────────────────────────────
+
+function updateHover(dt) {
+  // the seed nearest to anyone, within reach (positions from the last frame)
+  let best = null, bd = (HOVER_R * U) ** 2, bx = 0, by = 0, who = null;
+  const look = (key, x, y, p) => {
+    const d = (x - p.x) ** 2 + (y - p.y) ** 2;
+    if (d < bd) { bd = d; best = key; bx = x; by = y; who = p; }
+  };
+  for (const p of people) {
+    // after a seed has grown, move a little before the next one can start
+    if (hov.done && Math.hypot(p.x - hov.done.x, p.y - hov.done.y) < 12 * U) continue;
+    for (let f = 0; f < FIL; f++) if (fg[f] >= 1) look('m' + f, ftx[f], fty[f], p);
+    for (const c of clusters) if (c.age < c.life) for (const fl of c.fils) if (fl.g >= 1) look(fl, fl.tx, fl.ty, p);
+    for (const s of seeds) if (s.px !== undefined) look(s, s.px, s.py, p);
+  }
+  if (hov.done && !people.some((p) => Math.hypot(p.x - hov.done.x, p.y - hov.done.y) < 12 * U)) hov.done = null;
+  if (best === null) { hov.key = null; hov.prog = Math.max(0, hov.prog - dt * 3); return; }
+  if (best !== hov.key) { hov.key = best; hov.prog = 0; }
+  hov.prog = Math.min(1, hov.prog + dt / HOVER_TIME);
+  hov.x = bx; hov.y = by;
+  if (hov.prog >= 1) {
+    growFromHover(best);
+    hov.done = { x: who.x, y: who.y };
+    hov.key = null; hov.prog = 0;
+  }
+}
+
+function growFromHover(key) {
+  // make room: the oldest cluster starts to wither
+  const living = clusters.filter((c) => c.age < c.life && c !== heir);
+  if (living.length >= MAX_CLUSTERS) {
+    living.sort((a, b) => b.age - a.age);
+    living[0].life = living[0].age;
+  }
+  const R = random(CLUSTER_R[0], CLUSTER_R[1]) * U;
+  let x, y, z, dx, dy, dz, um;
+  if (typeof key === 'string') {                       // a seed on the big head
+    const f = +key.slice(1);
+    x = fwx[f]; y = fwy[f]; z = fwz[f]; dx = fdx[f]; dy = fdy[f]; dz = fdz[f]; um = f;
+    fg[f] = 0; fwait[f] = random(REGROW[0], REGROW[1]); ftx[f] = fty[f] = -9999;
+  } else if (seeds.includes(key)) {                    // a flying seed: it lands right here
+    x = key.x; y = key.y; z = key.z; dx = dy = dz = 0; um = key.f;
+    seeds.splice(seeds.indexOf(key), 1);
+  } else {                                             // a seed on a small cluster
+    const fl = key;
+    x = fl.wx; y = fl.wy; z = fl.wz; dx = fl.dx; dy = fl.dy; dz = fl.dz; um = fl.um;
+    fl.g = 0; fl.wait = random(REGROW[0], REGROW[1]); fl.tx = fl.ty = -9999;
+  }
+  // grow a little outward from where the seed sat, as far as the poster allows
+  const m = 40 * U;
+  let k = 1;
+  for (; k > 0; k -= 0.1) {
+    project(x + dx * R * k, y + dy * R * k, z + dz * R * k);
+    if (P.x > m && P.x < width - m && P.y > m && P.y < height - m) break;
+  }
+  k = Math.max(0, k);
+  makeCluster(x + dx * R * k, y + dy * R * k, z + dz * R * k, R, um);
+}
+
+// a thin ring fills up around the seed you hold over
+function drawHoverRing(ctx) {
+  if (!hov.key || hov.prog <= 0.02) return;
+  const r = (HOVER_R + 6) * U * (1 + 0.6 * hov.prog);
   ctx.save();
-  ctx.globalAlpha = rootAlpha;
-  ctx.lineCap = 'round';
-  for (const [key, path] of paths) {
-    const shade = floor(key / 100), wi = key % 100;
-    const g = [150, 205, 255][shade];   // far roots dimmer, near roots pure white
-    ctx.strokeStyle = `rgb(${g},${g},${g})`;
-    ctx.lineWidth = max(0.4, wi / 2);
-    ctx.stroke(path);
-  }
+  ctx.strokeStyle = `rgba(255,255,255,${0.25 + 0.6 * hov.prog})`;
+  ctx.lineWidth = 1 * U;
+  ctx.beginPath();
+  ctx.arc(hov.x, hov.y, r, -HALF_PI, -HALF_PI + hov.prog * TWO_PI);
+  ctx.stroke();
+  ctx.restore();
+}
 
-  // the growing front glows a little brighter
-  ctx.fillStyle = '#fff';
-  for (const t of tips) {
-    toWorld(t.x, t.y);
-    project(W.x, W.y, W.z + wave * sin(breathPhase * 0.7 + W.y * 0.01));
-    const r = (t.feather ? 0.8 : 1 + t.w * 0.25) * P.s;
+function drawClusters(fil, spk, dot, dt) {
+  if (!clusters.length) return;
+  const K = CLUSTER_SEG, TR = TOUCH_R * U, TR2 = TR * TR, BR = BLOOM_R * U;
+  const rings = new Path2D(), cores = new Path2D();
+  for (let i = clusters.length - 1; i >= 0; i--) {
+    const c = clusters[i];
+    c.age += dt;
+    c.flash = Math.max(0, c.flash - dt * 0.6);
+    const dying = c.age > c.life;
+    let alive = 0;
+
+    // its own little wire globe (an equator and a meridian), growing in and shrinking away
+    const gr = ease(c.age / 3) * (dying ? 1 - ease((c.age - c.life) / 4) : 1);
+    const rr = c.R * 1.1 * gr;
+    if (SHOW_GLOBE && rr > 1) {
+      for (let ring = 0; ring < 2; ring++) {
+        for (let q = 0; q <= 32; q++) {
+          const th = (q / 32) * TWO_PI, a = Math.cos(th) * rr, b = Math.sin(th) * rr;
+          if (ring === 0) project(c.x + a, c.y, c.z + b); else project(c.x + a * 0.6, c.y + b, c.z + a * 0.8);
+          if (q === 0) rings.moveTo(P.x, P.y); else rings.lineTo(P.x, P.y);
+        }
+      }
+    }
+    project(c.x, c.y, c.z);
+    const cx = P.x, cy = P.y;
+    if (gr > 0.05) { cores.moveTo(cx + 2.4 * U * gr, cy); cores.arc(cx, cy, 2.4 * U * gr, 0, TWO_PI); }
+
+    for (const fl of c.fils) {
+      if (dying) fl.g = Math.max(0, fl.g - dt / 3);
+      else if (fl.g < 1) { if (fl.wait > 0) fl.wait -= dt; else fl.g = Math.min(1, fl.g + dt / GROW_TIME); }
+
+      // the same as on the big head: swept by walking, blown off by walking fast, blooms near people
+      let close = 0;
+      for (const p of people) {
+        const dx = fl.tx - p.x, dy = fl.ty - p.y, d2 = dx * dx + dy * dy;
+        if (d2 < TR2) {
+          const k = 1 - Math.sqrt(d2) / TR;
+          fl.evx += p.vx * k * WIND; fl.evy += p.vy * k * WIND;
+          const sp = Math.hypot(p.vx, p.vy) / (BLOW_SPEED * U);
+          if (!dying && fl.g >= 1 && sp > 1 && Math.random() < k * Math.min(1, sp - 1) * BLOW) {
+            spawnSeed(fl.wx, fl.wy, fl.wz, fl.um, p);
+            fl.g = 0; fl.wait = random(REGROW[0], REGROW[1]); fl.tx = fl.ty = -9999;
+          }
+        }
+        const ds = Math.hypot(fl.tx - p.sx, fl.ty - p.sy);
+        if (ds < BR) close = Math.max(close, 1 - ds / BR);
+      }
+      fl.glow += (close - fl.glow) * 0.06;
+      fl.evx = (fl.evx - fl.ex * SPRING) * DAMP; fl.evy = (fl.evy - fl.ey * SPRING) * DAMP;
+      fl.ex = constrain(fl.ex + fl.evx, -3, 3); fl.ey = constrain(fl.ey + fl.evy, -3, 3);
+
+      if (fl.g > 0 || fl.wait > 0) alive++;
+      const g = ease(fl.g);
+      if (g <= 0.01) { fl.tx = fl.ty = -9999; continue; }
+
+      const seg = (c.R * fl.len * g * (1 + 0.04 * Math.sin(t * 0.6 + fl.ph))) / K;
+      let hx = fl.dx, hy = fl.dy, hz = fl.dz, x = c.x, y = c.y, z = c.z;
+      const pts = [cx, cy];
+      for (let k = 1; k <= K; k++) {
+        const s = k / K, cc = fl.curl * 0.12 * Math.pow(s, 1.4);
+        const c1 = cc * Math.sin(tw * fl.w1 + fl.ph + k * 0.35);
+        const c2 = cc * Math.cos(tw * fl.w2 + fl.ph * 1.7 + k * 0.28);
+        const sw = s * s * 0.12;
+        hx += fl.ux * c1 + fl.vx * c2 + fl.ex * sw;
+        hy += fl.uy * c1 + fl.vy * c2 + fl.ey * sw;
+        hz += fl.uz * c1 + fl.vz * c2;
+        hx += (fl.dx - hx) * 0.2; hy += (fl.dy - hy) * 0.2; hz += (fl.dz - hz) * 0.2;
+        const hl = Math.hypot(hx, hy, hz) || 1;
+        hx /= hl; hy /= hl; hz /= hl;
+        x += hx * seg; y += hy * seg; z += hz * seg;
+        project(x, y, z);
+        pts.push(P.x, P.y);
+      }
+      const tipD = P.d;
+      fl.tx = P.x; fl.ty = P.y; fl.wx = x; fl.wy = y; fl.wz = z;
+      const fp = fil[bandOf(tipD * 0.7 + 0.15)];
+      fp.moveTo(pts[0], pts[1]);
+      for (let k = 2; k < pts.length; k += 2) fp.lineTo(pts[k], pts[k + 1]);
+
+      const hv = hov.key === fl ? hov.prog : 0;
+      const open = ease((fl.g - 0.7) / 0.3) * (0.7 + 0.4 * fl.glow + 0.6 * c.flash + HOVER_SWELL * hv) * U;
+      if (open > 0.02) {
+        const b = Math.min(BANDS - 1, bandOf(tipD) + Math.round((fl.glow + c.flash + hv * 3) * 2));
+        umbel(spk[b], dot[b], umbels[fl.um], fl.tx, fl.ty, x, y, z,
+          fl.ux, fl.uy, fl.uz, fl.vx, fl.vy, fl.vz, fl.dx, fl.dy, fl.dz, open, P.s);
+      }
+    }
+    if (dying && alive === 0 && gr <= 0.01) clusters.splice(i, 1);
+  }
+  const ctx = drawingContext;
+  ctx.save();
+  ctx.lineWidth = 0.6 * U;
+  ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+  ctx.stroke(rings);
+  ctx.fillStyle = 'rgba(255,255,255,0.9)';
+  ctx.fill(cores);
+  ctx.restore();
+}
+
+// the bright core the filaments grow from (Team 5), with Team 3's centre point
+function drawCore(ctx) {
+  if (mainVis < 0.01) return;
+  project(0, 0, 0);
+  const r = 46 * U * P.s * (1 + 0.08 * Math.sin(t * 1.3)) * mainVis;
+  const gr = ctx.createRadialGradient(P.x, P.y, 0, P.x, P.y, r);
+  gr.addColorStop(0, `rgba(255,255,255,${0.5 * mainVis})`);
+  gr.addColorStop(0.25, `rgba(255,255,255,${0.16 * mainVis})`);
+  gr.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = gr;
+  ctx.fillRect(P.x - r, P.y - r, r * 2, r * 2);
+  ctx.fillStyle = `rgba(255,255,255,${mainVis})`;
+  ctx.beginPath();
+  ctx.arc(P.x, P.y, 3.2 * U * mainVis, 0, TWO_PI);
+  ctx.fill();
+}
+
+// light running out along the filaments; when one arrives, its umbel flashes
+function drawPulses(ctx, dt) {
+  const want = Math.round(PULSES * (0.25 + 0.75 * activity));
+  // people standing near seeds send pulses out to them first
+  for (let k = 0; k < 2 && pulses.length < want; k++) {
+    let f = (Math.random() * FIL) | 0;
+    if (Math.random() < 0.6) {
+      let best = -1, bg = 0.2;
+      for (let j = 0; j < 12; j++) {
+        const c = (Math.random() * FIL) | 0;
+        if (fglow[c] > bg) { bg = fglow[c]; best = c; }
+      }
+      if (best >= 0) f = best;
+    }
+    if (fg[f] >= 1) pulses.push({ f, u: 0 });
+  }
+  const K = FIL_SEG, path = new Path2D(), glow = new Path2D();
+  const sp = PULSE_SPEED * (1 + 1.5 * activity) * dt;
+  for (let i = pulses.length - 1; i >= 0; i--) {
+    const pu = pulses[i];
+    pu.u += sp;
+    if (fg[pu.f] < 1) { pulses[i] = pulses[pulses.length - 1]; pulses.pop(); continue; }
+    if (pu.u >= 1) { fflash[pu.f] = 1; pulses[i] = pulses[pulses.length - 1]; pulses.pop(); continue; }
+    const q = pu.u * K, k = q | 0, fr = q - k, o = pu.f * (K + 1) * 2 + k * 2;
+    const x = FPTS[o] + (FPTS[o + 2] - FPTS[o]) * fr, y = FPTS[o + 1] + (FPTS[o + 3] - FPTS[o + 1]) * fr;
+    const r = 1.3 * U * zoom;
+    path.moveTo(x + r, y); path.arc(x, y, r, 0, TWO_PI);
+    glow.moveTo(x + r * 3, y); glow.arc(x, y, r * 3, 0, TWO_PI);
+  }
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.fillStyle = 'rgba(255,255,255,0.12)';
+  ctx.fill(glow);
+  ctx.fillStyle = 'rgba(255,255,255,0.95)';
+  ctx.fill(path);
+  ctx.restore();
+}
+
+// ─────────────────────────────────────────────
+// GLOBE — thin wire globe in the current shape, split into back and front (Team 3)
+// ─────────────────────────────────────────────
+
+let globe = null;
+function buildGlobe() {
+  const R0 = GLOBE_R * U;
+  globe = { outerF: new Path2D(), outerB: new Path2D(), innerF: new Path2D(), innerB: new Path2D() };
+  const line = (front, back, R, fn, seed) => {
+    let last = null;
+    for (let q = 0; q <= 64; q++) {
+      const th = (q / 64) * TWO_PI;
+      const v = fn(th);
+      const r = R * (1 + 0.012 * Math.sin(th * 3 + t * 0.7 + seed) + 0.006 * Math.sin(th * 7 - t * 0.5));
+      deform(v[0] * r, v[1] * r, v[2] * r);
+      project(Dp.x, Dp.y, Dp.z);
+      const path = P.d >= 0.5 ? front : back;
+      if (path === last) path.lineTo(P.x, P.y); else path.moveTo(P.x, P.y);
+      last = path;
+    }
+  };
+  const meridian = (ph) => (th) => [Math.cos(th) * Math.cos(ph), Math.sin(th), Math.cos(th) * Math.sin(ph)];
+  const parallel = (la) => (th) => [Math.cos(th) * Math.cos(la), Math.sin(la), Math.sin(th) * Math.cos(la)];
+  for (let m = 0; m < 6; m++) line(globe.outerF, globe.outerB, R0 * 1.06, meridian((m / 6) * Math.PI), m);
+  for (const la of [-0.75, 0, 0.75]) line(globe.outerF, globe.outerB, R0 * 1.06, parallel(la), la * 5);
+  for (let i = 0; i < LAYERS.length - 1; i++) {
+    const R = LAYERS[i] * R0;
+    line(globe.innerF, globe.innerB, R, parallel(0), i * 2);
+    line(globe.innerF, globe.innerB, R, meridian(i * 1.1 + 0.4), i * 3);
+  }
+}
+
+function drawGlobe(ctx, frontHalf) {
+  if (!SHOW_GLOBE || mainVis < 0.01) return;
+  ctx.save();
+  ctx.globalAlpha = mainVis;
+  ctx.lineWidth = 0.7 * U;
+  ctx.strokeStyle = `rgba(255,255,255,${frontHalf ? 0.3 : 0.12})`;
+  ctx.stroke(frontHalf ? globe.outerF : globe.outerB);
+  ctx.lineWidth = 0.5 * U;
+  ctx.strokeStyle = `rgba(255,255,255,${frontHalf ? 0.12 : 0.05})`;
+  ctx.stroke(frontHalf ? globe.innerF : globe.innerB);
+  ctx.restore();
+}
+
+// ─────────────────────────────────────────────
+// HUD — technical marks (Team 5): brackets, a rule showing how full the head
+// is, and two dot matrices: seeds on the head (left), seeds in the air (right)
+// ─────────────────────────────────────────────
+
+function drawHud(ctx) {
+  const W = width, H = height, u = U;
+  let on = 0;
+  for (let f = 0; f < FIL; f++) if (fg[f] >= 1) on++;
+  const full = on / FIL;
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+  ctx.fillStyle = 'rgba(255,255,255,0.85)';
+  ctx.lineWidth = 1.2 * u;
+  const bracket = (x, y, s, sx, sy) => {
     ctx.beginPath();
-    ctx.arc(P.x, P.y, r, 0, TWO_PI);
+    ctx.moveTo(x + sx * s, y); ctx.lineTo(x, y); ctx.lineTo(x, y + sy * s);
+    ctx.stroke();
+  };
+  const s = 12 * u;
+  bracket(W * 0.12, H * 0.2, s, 1, 1); bracket(W * 0.26, H * 0.2, s, -1, 1);
+  bracket(W * 0.74, H * 0.74, s, 1, -1); bracket(W * 0.88, H * 0.74, s, -1, -1);
+  ctx.beginPath();
+  ctx.moveTo(W * 0.08, H * 0.06); ctx.lineTo(W * 0.08 + 80 * u * full, H * 0.06);
+  ctx.moveTo(W * 0.1 - 6 * u, H * 0.82); ctx.lineTo(W * 0.1 + 6 * u, H * 0.82);
+  ctx.moveTo(W * 0.1, H * 0.82 - 6 * u); ctx.lineTo(W * 0.1, H * 0.82 + 6 * u);
+  ctx.stroke();
+
+  if (!SHOW_DOTS) { ctx.restore(); return; }
+  const matrix = (x0, y0, cols, rows, lit, blink) => {
+    const g = 11 * u, path = new Path2D();
+    let n = 0;
+    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++, n++) {
+      const l = n < lit && (!blink || Math.sin(t * 6 + n) > -0.6);
+      const r = (l ? 3.2 : 1.1) * u, x = x0 + i * g, y = y0 + j * g;
+      path.moveTo(x + r, y);
+      path.arc(x, y, r, 0, TWO_PI);
+    }
+    ctx.fill(path);
+  };
+  matrix(W * 0.09, H * 0.62, 3, 4, Math.round(full * 12), false);
+  matrix(W * 0.78, H * 0.4, 4, 3, Math.min(12, Math.ceil(seeds.length / 4)), true);
+  matrix(W * 0.78, H * 0.86, MAX_CLUSTERS, 1, clusters.length, false);   // new clusters
+
+  // a small dot where each person stands
+  for (const p of people) {
+    ctx.beginPath();
+    ctx.arc(p.sx, p.sy, 2.6 * u, 0, TWO_PI);
     ctx.fill();
   }
   ctx.restore();
