@@ -210,8 +210,8 @@ class App:
         self.crop_y, self.crop_h, self.crop_x, self.crop_w = 0.3, 0.5, 0.05, 0.9
         self.load_settings()
         self.editable = False
-        self.flip = False
-        self.horizontal = True
+        self.flip = True          # vertical flip (key f)
+        self.horizontal = False   # horizontal flip (key h)
         self.recording = record
         self.record_count = 0
         self.pending_click = None
