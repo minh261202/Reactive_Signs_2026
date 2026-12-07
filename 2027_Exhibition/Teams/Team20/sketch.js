@@ -1,49 +1,37 @@
 
 // REACTIVE SIGNS 2026
-// CHAIN PATTERN
-// MIRRORED LINKS
+// INTERDEPENDENCE
+// ERROR & CORRECTION
 //
-// Circle chains on a grid
-// Mirrored composition
-// Contour lines of a noise field
-// Cursor X: pattern morphing
-// Cursor Y: density of the chains
+// Forward propagation
+// Error detection
+// Backpropagation
+// Geometrical memory
+// Continuous transformation
 
 // =========================================
 // VISUAL SETTINGS
 // =========================================
 
-// Colours
+var FILL_WIDTH = 0.985;
+var FILL_HEIGHT = 0.985;
 
-var BACKGROUND_COLOR = "#1b231f";
-var OUTLINE_COLOR = "#3d9a6d";
-var FILL_COLOR = "#dccaf0";
-var HOLE_COLOR = "#0b0b0b";
+var LAYER_COUNT = 5;
+var NODES_PER_LAYER = 8;
 
-// Grid (use an odd number for a centred axis)
+// One single line between the points.
+var STRING_WEIGHT = 0.0022;
 
-var GRID_COLUMNS = 17;
+var CIRCLE_SIZE = 0.019;
+var CIRCLE_STROKE = 0.0022;
 
-var MIRROR_X = true;
-var MIRROR_Y = true;
+var PATH_RESOLUTION = 240;
 
-// Shape of the nodes (relative to one grid cell)
+// Connections between layers
 
-var NODE_SIZE = 0.94;
-var OUTLINE_SIZE = 0.15;
-var HOLE_SIZE = 0.40;
-
-// Some holes are smaller dots (0 = all equal)
-
-var HOLE_VARIATION = 0.45;
-
-// Connections between nodes
-
-var CONNECT_DIAGONALS = true;
-
-// Nodes weaker than this are not drawn
-
-var MIN_VISIBLE = 0.12;
+var CROSS_CONNECTIONS = true;
+var CONNECTION_COUNT = 1;
+var CONNECTION_WEIGHT = 0.0014;
 
 // =========================================
 // MOVEMENT SETTINGS
@@ -52,46 +40,66 @@ var MIN_VISIBLE = 0.12;
 var FLOW_SPEED = 0.035;
 
 var INPUT_SMOOTHING = 2.0;
+var GEOMETRY_SMOOTHING = 1.5;
 
-// How far the cursor (horizontal) travels
-// through the noise field
+var MEMORY_SPEED = 14.0;
 
-var MORPH_RANGE = 3.0;
+var ERROR_DEFORMATION = 0.65;
 
-// Pattern size
+// Number of geometrical configurations.
+// 0-5 are the original shapes, 6-13 are new.
+var SHAPE_COUNT = 14;
 
-var NOISE_SCALE = 0.30;
-var NOISE_OCTAVES = 2;
-var PATTERN_SEED = 7;
+// How many shapes the vertical cursor
+// position can shift the selection by.
+var VERTICAL_SHAPE_RANGE = 5.0;
 
-// Cursor (vertical) changes the thickness
-// of the chains: top = thin, bottom = dense
+// =========================================
+// LEARNING SETTINGS
+// =========================================
 
-var BAND_MIN = 0.035;
-var BAND_MAX = 0.20;
+var LEARNING_RATE = 0.35;
+
+var TRAINING_STEPS = 3;
+
+var TARGET_GAIN = 0.85;
+
+var WEIGHT_LIMIT = 2.5;
 
 // =========================================
 // GLOBAL VARIABLES
 // =========================================
 
-var chTime = 0;
-var chLastTime = 0;
+var bpTAU = Math.PI * 2;
 
-var chTargetX = 0.5;
-var chTargetY = 0.5;
+var bpTime = 0;
+var bpTravel = 0;
+var bpLastTime = 0;
 
-var chInputX = 0.5;
-var chInputY = 0.5;
+var bpTarget = 0;
+var bpInput = 0;
 
-var chCols = 1;
-var chRows = 1;
+// Vertical cursor position, 0 = top, 1 = bottom.
+var bpTargetY = 0.5;
+var bpInputY = 0.5;
 
-var chCell = 1;
+var bpWeights = [];
+var bpBiases = [];
 
-var chOffsetX = 0;
-var chOffsetY = 0;
+var bpActivations = [];
+var bpGradients = [];
 
-var chStrength = [];
+var bpVisualWeights = [];
+var bpVisualErrors = [];
+
+var bpStates = [];
+
+var bpPaths = [];
+var bpNodes = [];
+
+var bpLoss = 0;
+
+var bpReady = false;
 
 // =========================================
 // SETUP
@@ -109,11 +117,7 @@ function setup() {
 
   }
 
-  noiseSeed(PATTERN_SEED);
-
-  noiseDetail(NOISE_OCTAVES, 0.5);
-
-  chLastTime = millis();
+  bpLastTime = millis();
 
 }
 
@@ -123,9 +127,17 @@ function setup() {
 
 function draw() {
 
-  background(BACKGROUND_COLOR);
+  background(255);
 
   if (width < 1 || height < 1) return;
+
+  if (!bpReady) {
+
+    bpInitialize();
+
+    bpReady = true;
+
+  }
 
   var now = millis();
 
@@ -133,25 +145,83 @@ function draw() {
 
     0.05,
 
-    Math.max(0, (now - chLastTime) / 1000)
+    Math.max(0, (now - bpLastTime) / 1000)
 
   );
 
-  chLastTime = now;
+  bpLastTime = now;
 
-  chTime += dt;
+  bpTime += dt;
+  bpTravel += dt * FLOW_SPEED;
 
   // 01 — Detect viewer movement.
 
-  chInteraction(dt);
+  bpInteraction(dt);
 
-  // 02 — Build the grid and the pattern.
+  // 02 — Forward and backward propagation.
 
-  chBuildGrid();
+  for (var i = 0; i < TRAINING_STEPS; i++) {
 
-  // 03 — Draw the chains.
+    bpForward();
 
-  chDrawChains();
+    bpBackward(dt / TRAINING_STEPS);
+
+  }
+
+  // 03 — Translate learning into geometry.
+
+  bpUpdateGeometry(dt);
+
+  // 04 — Construct the visual network.
+
+  bpGeneratePaths();
+
+  bpGenerateNodes();
+
+  // 05 — Draw the network.
+
+  bpDrawStrings();
+
+  if (CROSS_CONNECTIONS) {
+
+    bpDrawConnections();
+
+  }
+
+  bpDrawCircles();
+
+}
+
+// =========================================
+// INITIALIZE THE NEURAL NETWORK
+// =========================================
+
+function bpInitialize() {
+
+  bpWeights = [];
+  bpBiases = [];
+
+  bpVisualWeights = [];
+  bpVisualErrors = [];
+
+  bpGradients = [];
+  bpStates = [];
+
+  for (var j = 0; j < LAYER_COUNT; j++) {
+
+    bpWeights.push(0.92);
+
+    bpBiases.push(0);
+
+    bpGradients.push(0);
+
+    bpVisualWeights.push(0.92);
+
+    bpVisualErrors.push(0);
+
+    bpStates.push(0);
+
+  }
 
 }
 
@@ -173,7 +243,7 @@ function windowResized() {
 // DETECT VIEWER MOVEMENT
 // =========================================
 
-function chInteraction(dt) {
+function bpInteraction(dt) {
 
   var x = mouseX / width;
   var y = mouseY / height;
@@ -205,8 +275,11 @@ function chInteraction(dt) {
   if (!Number.isFinite(x)) return;
   if (!Number.isFinite(y)) y = 0.5;
 
-  chTargetX = chClamp(x, 0, 1);
-  chTargetY = chClamp(y, 0, 1);
+  x = bpClamp(x, 0, 1);
+  y = bpClamp(y, 0, 1);
+
+  bpTarget = x * 2 - 1;
+  bpTargetY = y;
 
   // Smooth the incoming information.
 
@@ -214,291 +287,782 @@ function chInteraction(dt) {
 
     1 - Math.exp(-dt * INPUT_SMOOTHING);
 
-  chInputX +=
+  bpInput +=
 
-    (chTargetX - chInputX) * blend;
+    (bpTarget - bpInput) * blend;
 
-  chInputY +=
+  bpInputY +=
 
-    (chTargetY - chInputY) * blend;
+    (bpTargetY - bpInputY) * blend;
 
 }
 
 // =========================================
-// BUILD THE GRID AND THE PATTERN
+// FORWARD PROPAGATION
 // =========================================
 
-function chBuildGrid() {
+function bpForward() {
 
-  chCols = Math.max(3, Math.round(GRID_COLUMNS));
+  bpActivations = [bpInput];
 
-  chCell = width / chCols;
+  for (var j = 0; j < LAYER_COUNT; j++) {
 
-  chRows = Math.max(3, Math.floor(height / chCell));
+    var z =
 
-  // Keep an odd number of rows for a centred axis.
+      bpActivations[j] * bpWeights[j] +
 
-  if (chRows % 2 === 0) chRows -= 1;
+      bpBiases[j];
 
-  chOffsetX = 0;
+    var activation = Math.tanh(z);
 
-  chOffsetY = (height - chRows * chCell) * 0.5;
+    bpActivations.push(activation);
 
-  chStrength = [];
+  }
 
-  for (var j = 0; j < chRows; j++) {
+  // Compare the output with the desired output.
+
+  var output = bpActivations[LAYER_COUNT];
+
+  var desired = bpInput * TARGET_GAIN;
+
+  var error = output - desired;
+
+  // Mean squared error for one output.
+
+  bpLoss = 0.5 * error * error;
+
+}
+
+// =========================================
+// BACKPROPAGATION
+// =========================================
+
+function bpBackward(dt) {
+
+  var output = bpActivations[LAYER_COUNT];
+
+  var desired = bpInput * TARGET_GAIN;
+
+  // Derivative of the loss.
+
+  var delta = output - desired;
+
+  // Propagate the error backwards.
+
+  for (var j = LAYER_COUNT - 1; j >= 0; j--) {
+
+    var activation = bpActivations[j + 1];
+
+    // Derivative of tanh.
+
+    delta *= 1 - activation * activation;
+
+    // Gradients for weight and bias.
+
+    var weightGradient =
+
+      delta * bpActivations[j];
+
+    var biasGradient = delta;
+
+    bpGradients[j] = delta;
+
+    // Use the original weight for propagation.
+
+    var oldWeight = bpWeights[j];
+
+    // Gradient descent.
+
+    bpWeights[j] -=
+
+      LEARNING_RATE * weightGradient * dt;
+
+    bpBiases[j] -=
+
+      LEARNING_RATE * biasGradient * dt;
+
+    bpWeights[j] = bpClamp(
+
+      bpWeights[j],
+
+      -WEIGHT_LIMIT,
+
+      WEIGHT_LIMIT
+
+    );
+
+    bpBiases[j] = bpClamp(
+
+      bpBiases[j],
+
+      -WEIGHT_LIMIT,
+
+      WEIGHT_LIMIT
+
+    );
+
+    delta *= oldWeight;
+
+  }
+
+}
+
+// =========================================
+// GEOMETRICAL MEMORY
+// =========================================
+
+function bpUpdateGeometry(dt) {
+
+  var blend =
+
+    1 - Math.exp(-dt * GEOMETRY_SMOOTHING);
+
+  var memory =
+
+    1 - Math.exp(-dt * MEMORY_SPEED);
+
+  var maxShape = SHAPE_COUNT - 1;
+
+  // The viewer's position determines
+  // the desired spatial organization.
+  // Horizontal movement walks through the
+  // sequence of shapes, vertical movement
+  // shifts the selection further
+  // (top = lower shapes, bottom = higher shapes).
+
+  var horizontal =
+
+    (bpInput + 1) * 0.5 *
+
+    (maxShape - VERTICAL_SHAPE_RANGE);
+
+  var vertical =
+
+    bpInputY * VERTICAL_SHAPE_RANGE;
+
+  var targetShape = horizontal + vertical;
+
+  bpStates[0] +=
+
+    (targetShape - bpStates[0]) * blend;
+
+  for (var j = 1; j < LAYER_COUNT; j++) {
+
+    bpStates[j] +=
+
+      (bpStates[j - 1] - bpStates[j]) *
+
+      memory;
+
+  }
+
+  // The actual neural network parameters
+  // determine the deformation of each layer.
+
+  for (var j = 0; j < LAYER_COUNT; j++) {
+
+    bpVisualWeights[j] +=
+
+      (bpWeights[j] - bpVisualWeights[j]) *
+
+      blend;
+
+    bpVisualErrors[j] +=
+
+      (bpGradients[j] - bpVisualErrors[j]) *
+
+      blend;
+
+  }
+
+}
+
+// =========================================
+// GEOMETRICAL CONFIGURATIONS (14)
+// =========================================
+
+function bpGeometry(k, t, j) {
+
+  var v = j / Math.max(1, LAYER_COUNT - 1);
+
+  var q = v * 2 - 1;
+
+  var c = Math.cos(t);
+  var s = Math.sin(t);
+
+  var x = 0;
+  var y = 0;
+
+  // 01 — COMPRESSION
+  // Horizontal geometrical planes.
+
+  if (k === 0) {
+
+    x = 0.46 * c;
+
+    y = q * 0.40 +
+
+      (0.012 + 0.065 * q * q) * s;
+
+  }
+
+  // 02 — SPHERICAL PROJECTION
+
+  else if (k === 1) {
+
+    var latitude = q * 1.35;
+
+    x = 0.46 * Math.cos(latitude) * c;
+
+    y = 0.43 * Math.sin(latitude) +
+
+      0.085 * Math.cos(latitude) * s;
+
+  }
+
+  // 03 — SHARED AXIS
+
+  else if (k === 2) {
+
+    x = q * 0.20 * (1 - c) +
+
+      0.025 * c;
+
+    y = 0.46 * s;
+
+  }
+
+  // 04 — INTERSECTING PLANES
+
+  else if (k === 3) {
+
+    var angle = q * 1.2;
+
+    var px = 0.12 * c;
+    var py = 0.46 * s;
+
+    x = px * Math.cos(angle) -
+
+      py * Math.sin(angle);
+
+    y = px * Math.sin(angle) +
+
+      py * Math.cos(angle);
+
+  }
+
+  // 05 — OPTICAL FOLD
+
+  else if (k === 4) {
+
+    x = 0.32 * c +
+
+      q * 0.12 * Math.sin(2 * t);
+
+    y = 0.46 * s +
+
+      q * 0.025 * c;
+
+  }
+
+  // 06 — ASYMMETRICAL ORBITS
+
+  else if (k === 5) {
+
+    var r = 1 - v * 0.55;
+
+    x = 0.32 * r * c + q * 0.14;
+
+    y = 0.34 * r * s + q * 0.14;
+
+  }
+
+  // 07 — FIGURE EIGHT
+  // Lemniscate that opens up across layers.
+
+  else if (k === 6) {
+
+    x = 0.46 * s;
+
+    y = (0.10 + 0.14 * v) * Math.sin(2 * t);
+
+  }
+
+  // 08 — TREFOIL
+  // Three-petal rose, nested.
+
+  else if (k === 7) {
+
+    var rose = (0.55 + 0.45 * Math.cos(3 * t)) *
+
+      (0.45 + 0.55 * v);
+
+    x = 0.46 * rose * c;
+
+    y = 0.46 * rose * s;
+
+  }
+
+  // 09 — SQUARE FIELD
+  // Superellipse, rotating slightly per layer.
+
+  else if (k === 8) {
+
+    var sx = Math.sign(c) * Math.pow(Math.abs(c), 0.45);
+    var sy = Math.sign(s) * Math.pow(Math.abs(s), 0.45);
+
+    var rot = q * 0.35;
+
+    var size = 0.50 - 0.18 * (1 - v);
+
+    x = size * (sx * Math.cos(rot) - sy * Math.sin(rot));
+
+    y = size * (sx * Math.sin(rot) + sy * Math.cos(rot));
+
+  }
+
+  // 10 — LISSAJOUS
+  // Phase-shifted resonance.
+
+  else if (k === 9) {
+
+    x = 0.46 * Math.sin(2 * t + q * 0.7);
+
+    y = 0.46 * Math.sin(3 * t);
+
+  }
+
+  // 11 — WAVE PLANES
+  // Horizontal planes carrying a standing wave.
+
+  else if (k === 10) {
+
+    x = 0.46 * c;
+
+    y = q * 0.36 +
+
+      0.07 * Math.sin(3 * t + q * 2.2);
+
+  }
+
+  // 12 — ASTROID
+  // Four-pointed star, shrinking inwards.
+
+  else if (k === 11) {
+
+    var shrink = 1 - v * 0.55;
+
+    x = 0.46 * shrink * c * c * c;
+
+    y = 0.46 * shrink * s * s * s;
+
+  }
+
+  // 13 — HYPOTROCHOID
+  // Looping rosette, twisted per layer.
+
+  else if (k === 12) {
+
+    var hx = 0.33 * c + 0.13 * Math.cos(4 * t);
+
+    var hy = 0.33 * s - 0.13 * Math.sin(4 * t);
+
+    var twist = q * 0.45;
+
+    x = hx * Math.cos(twist) - hy * Math.sin(twist);
+
+    y = hx * Math.sin(twist) + hy * Math.cos(twist);
+
+  }
+
+  // 14 — CARDIOID
+  // Heart-like curve, nested.
+
+  else {
+
+    var scale = 0.5 + 0.5 * v;
+
+    x = scale * (0.20 * (2 * c - Math.cos(2 * t)) + 0.19);
+
+    y = scale * 0.20 * (2 * s - Math.sin(2 * t));
+
+  }
+
+  return { x: x, y: y };
+
+}
+
+// =========================================
+// TRANSLATE LEARNING INTO GEOMETRY
+// =========================================
+
+function bpPoint(t, j) {
+
+  var maxShape = SHAPE_COUNT - 1;
+
+  var state = bpClamp(bpStates[j], 0, maxShape);
+
+  var a = Math.floor(state);
+
+  var b = Math.min(maxShape, a + 1);
+
+  var blend = bpEase(state - a);
+
+  var p = bpGeometry(a, t, j);
+
+  var q = bpGeometry(b, t, j);
+
+  var x = bpMix(p.x, q.x, blend);
+
+  var y = bpMix(p.y, q.y, blend);
+
+  // Learned weight.
+
+  var weight = bpVisualWeights[j] - 0.92;
+
+  // Backpropagated error.
+
+  var error = bpVisualErrors[j];
+
+  // Changes in the learned parameters
+  // influence the shape of each layer.
+
+  x += weight * 0.045 * Math.sin(2 * t);
+
+  y += weight * 0.025 * Math.cos(t);
+
+  // Errors introduce temporary tension.
+
+  x += error *
+
+    ERROR_DEFORMATION *
+
+    0.20 * Math.sin(2 * t);
+
+  y += error *
+
+    ERROR_DEFORMATION *
+
+    0.12 * Math.cos(t);
+
+  return { x: x, y: y };
+
+}
+
+// =========================================
+// GENERATE FULLSCREEN PATHS
+// =========================================
+
+function bpGeneratePaths() {
+
+  bpPaths = [];
+
+  var maxX = 0;
+  var maxY = 0;
+
+  for (var j = 0; j < LAYER_COUNT; j++) {
+
+    var path = [];
+
+    for (var i = 0; i < PATH_RESOLUTION; i++) {
+
+      var t = i / PATH_RESOLUTION * bpTAU;
+
+      var p = bpPoint(t, j);
+
+      maxX = Math.max(maxX, Math.abs(p.x));
+
+      maxY = Math.max(maxY, Math.abs(p.y));
+
+      path.push(p);
+
+    }
+
+    bpPaths.push(path);
+
+  }
+
+  // Scale each axis independently so the
+  // composition always fills the frame.
+  // The circle radius is reserved as margin
+  // so the outermost nodes are not cut off.
+
+  var unit = Math.min(width, height);
+
+  var margin = unit * CIRCLE_SIZE;
+
+  var sx =
+
+    Math.max(1, width * FILL_WIDTH - margin) /
+
+    Math.max(0.0001, maxX * 2);
+
+  var sy =
+
+    Math.max(1, height * FILL_HEIGHT - margin) /
+
+    Math.max(0.0001, maxY * 2);
+
+  for (var j = 0; j < bpPaths.length; j++) {
+
+    var path = bpPaths[j];
+
+    for (var i = 0; i < path.length; i++) {
+
+      path[i].x = width * 0.5 + path[i].x * sx;
+
+      path[i].y = height * 0.5 + path[i].y * sy;
+
+    }
+
+    bpPaths[j] = bpResample(path);
+
+  }
+
+}
+
+// =========================================
+// ARC-LENGTH RESAMPLING
+// =========================================
+
+function bpResample(path) {
+
+  var count = path.length;
+
+  var distances = [0];
+
+  var total = 0;
+
+  for (var i = 0; i < count; i++) {
+
+    var a = path[i];
+
+    var b = path[(i + 1) % count];
+
+    total += Math.hypot(
+
+      b.x - a.x,
+
+      b.y - a.y
+
+    );
+
+    distances.push(total);
+
+  }
+
+  var result = [];
+
+  var index = 0;
+
+  for (var i = 0; i < count; i++) {
+
+    var target = i / count * total;
+
+    while (
+
+      index < count - 1 &&
+
+      distances[index + 1] < target
+
+    ) {
+
+      index++;
+
+    }
+
+    var f =
+
+      (target - distances[index]) /
+
+      Math.max(
+
+        0.000001,
+
+        distances[index + 1] - distances[index]
+
+      );
+
+    var a = path[index];
+
+    var b = path[(index + 1) % count];
+
+    result.push({
+
+      x: bpMix(a.x, b.x, f),
+
+      y: bpMix(a.y, b.y, f)
+
+    });
+
+  }
+
+  return result;
+
+}
+
+// =========================================
+// SAMPLE PATH
+// =========================================
+
+function bpSample(j, phase) {
+
+  var path = bpPaths[j];
+
+  phase = ((phase % 1) + 1) % 1;
+
+  var u = phase * path.length;
+
+  var a = Math.floor(u);
+
+  var b = (a + 1) % path.length;
+
+  var f = u - a;
+
+  return {
+
+    x: bpMix(path[a].x, path[b].x, f),
+
+    y: bpMix(path[a].y, path[b].y, f)
+
+  };
+
+}
+
+// =========================================
+// GENERATE CIRCULATING NODES
+// =========================================
+
+function bpGenerateNodes() {
+
+  bpNodes = [];
+
+  for (var j = 0; j < LAYER_COUNT; j++) {
 
     var row = [];
 
-    for (var i = 0; i < chCols; i++) {
+    var direction = j % 2 === 0 ? 1 : -1;
 
-      row.push(chField(i, j));
+    for (var i = 0; i < NODES_PER_LAYER; i++) {
+
+      var phase =
+
+        i / NODES_PER_LAYER +
+
+        bpTravel * direction +
+
+        j * 0.027;
+
+      var p = bpSample(j, phase);
+
+      p.phase = phase;
+
+      row.push(p);
 
     }
 
-    chStrength.push(row);
+    bpNodes.push(row);
 
   }
 
 }
 
 // =========================================
-// PATTERN FIELD
+// DRAW SINGLE OPTICAL LINES
 // =========================================
 
-function chMirrorX(i) {
+function bpDrawStrings() {
 
-  return MIRROR_X ? Math.min(i, chCols - 1 - i) : i;
+  var unit = Math.min(width, height);
 
-}
+  noFill();
 
-function chMirrorY(j) {
-
-  return MIRROR_Y ? Math.min(j, chRows - 1 - j) : j;
-
-}
-
-// Contour lines of a noise field become
-// chains of circles. The cursor moves through
-// the field (X) and changes the line
-// thickness (Y).
-
-function chField(i, j) {
-
-  var ci = chMirrorX(i);
-  var cj = chMirrorY(j);
-
-  var z =
-
-    chInputX * MORPH_RANGE +
-
-    chTime * FLOW_SPEED;
-
-  var n = noise(
-
-    ci * NOISE_SCALE + 11.3,
-
-    cj * NOISE_SCALE + 4.7,
-
-    z
-
-  );
-
-  var band = chMix(BAND_MIN, BAND_MAX, chInputY);
-
-  var r = Math.abs(n - 0.5);
-
-  var s = 1 - r / band;
-
-  return chEase(s);
-
-}
-
-// Stable pseudo-random value per mirrored cell.
-
-function chHash(i, j) {
-
-  var h = Math.sin(
-
-    chMirrorX(i) * 127.1 +
-
-    chMirrorY(j) * 311.7
-
-  ) * 43758.5453;
-
-  return h - Math.floor(h);
-
-}
-
-function chVisible(i, j) {
-
-  if (i < 0 || j < 0) return false;
-  if (i >= chCols || j >= chRows) return false;
-
-  return chStrength[j][i] > MIN_VISIBLE;
-
-}
-
-// =========================================
-// DRAW THE CHAINS
-// =========================================
-
-function chDrawChains() {
-
-  var outline = chCell * OUTLINE_SIZE * 2;
-
-  // 01 — Green outline.
-
-  chDrawPass(OUTLINE_COLOR, outline);
-
-  // 02 — Light fill.
-
-  chDrawPass(FILL_COLOR, 0);
-
-  // 03 — Black holes.
-
-  chDrawHoles();
-
-}
-
-function chCenterX(i) {
-
-  return chOffsetX + (i + 0.5) * chCell;
-
-}
-
-function chCenterY(j) {
-
-  return chOffsetY + (j + 0.5) * chCell;
-
-}
-
-function chDrawPass(col, extra) {
-
-  strokeCap(ROUND);
-
-  // Connections.
-
-  stroke(col);
-
-  for (var j = 0; j < chRows; j++) {
-
-    for (var i = 0; i < chCols; i++) {
-
-      if (!chVisible(i, j)) continue;
-
-      // Right and down neighbours.
-
-      chConnect(i, j, i + 1, j, extra);
-
-      chConnect(i, j, i, j + 1, extra);
-
-      // Diagonals, only when the cells
-      // between them are empty.
-
-      if (CONNECT_DIAGONALS) {
-
-        if (
-
-          !chVisible(i + 1, j) &&
-          !chVisible(i, j + 1)
-
-        ) {
-
-          chConnect(i, j, i + 1, j + 1, extra);
-
-        }
-
-        if (
-
-          !chVisible(i - 1, j) &&
-          !chVisible(i, j + 1)
-
-        ) {
-
-          chConnect(i, j, i - 1, j + 1, extra);
-
-        }
-
-      }
-
-    }
-
-  }
-
-  // Nodes.
-
-  noStroke();
-
-  fill(col);
-
-  for (var j = 0; j < chRows; j++) {
-
-    for (var i = 0; i < chCols; i++) {
-
-      if (!chVisible(i, j)) continue;
-
-      var s = chStrength[j][i];
-
-      var d = chCell * NODE_SIZE * s + extra * s;
-
-      ellipse(chCenterX(i), chCenterY(j), d, d);
-
-    }
-
-  }
-
-}
-
-function chConnect(i1, j1, i2, j2, extra) {
-
-  if (!chVisible(i2, j2)) return;
-
-  var s = Math.min(
-
-    chStrength[j1][i1],
-
-    chStrength[j2][i2]
-
-  );
+  stroke(0);
 
   strokeWeight(
 
-    Math.max(0.5, chCell * NODE_SIZE * s + extra * s)
+    Math.max(0.5, unit * STRING_WEIGHT)
 
   );
 
-  line(
+  // One continuous closed line per layer,
+  // running through all of its points.
 
-    chCenterX(i1), chCenterY(j1),
+  for (var j = 0; j < LAYER_COUNT; j++) {
 
-    chCenterX(i2), chCenterY(j2)
+    var path = bpPaths[j];
 
-  );
+    beginShape();
+
+    for (var i = 0; i < path.length; i++) {
+
+      vertex(path[i].x, path[i].y);
+
+    }
+
+    endShape(CLOSE);
+
+  }
 
 }
 
-function chDrawHoles() {
+// =========================================
+// DRAW INTERDEPENDENT CONNECTIONS
+// =========================================
 
-  noStroke();
+function bpDrawConnections() {
 
-  fill(HOLE_COLOR);
+  var unit = Math.min(width, height);
 
-  for (var j = 0; j < chRows; j++) {
+  noFill();
 
-    for (var i = 0; i < chCols; i++) {
+  stroke(0);
 
-      if (!chVisible(i, j)) continue;
+  strokeWeight(
 
-      var s = chStrength[j][i];
+    Math.max(0.35, unit * CONNECTION_WEIGHT)
 
-      var variation =
+  );
 
-        1 - HOLE_VARIATION * chHash(i, j);
+  for (var j = 0; j < LAYER_COUNT - 1; j++) {
 
-      var d = chCell * HOLE_SIZE * variation * s;
+    for (var i = 0; i < CONNECTION_COUNT; i++) {
 
-      ellipse(chCenterX(i), chCenterY(j), d, d);
+      var index =
+
+        Math.floor(i * NODES_PER_LAYER /
+
+        CONNECTION_COUNT);
+
+      var a = bpNodes[j][
+
+        (index + j) % NODES_PER_LAYER
+
+      ];
+
+      var b = bpNodes[j + 1][
+
+        (index + j + 2) % NODES_PER_LAYER
+
+      ];
+
+      var my = (a.y + b.y) * 0.5;
+
+      var error = bpVisualErrors[j];
+
+      var tension = error * unit * 0.15;
+
+      bezier(
+
+        a.x, a.y,
+
+        a.x + tension, my,
+
+        b.x - tension, my,
+
+        b.x, b.y
+
+      );
 
     }
 
@@ -507,22 +1071,58 @@ function chDrawHoles() {
 }
 
 // =========================================
-// NEW PATTERN
+// DRAW HOLLOW CIRCLES
+// =========================================
+
+function bpDrawCircles() {
+
+  var unit = Math.min(width, height);
+
+  var diameter = unit * CIRCLE_SIZE;
+
+  fill(0);
+
+  stroke(0);
+
+  strokeWeight(
+
+    Math.max(0.8, unit * CIRCLE_STROKE)
+
+  );
+
+  for (var j = 0; j < bpNodes.length; j++) {
+
+    for (var i = 0; i < bpNodes[j].length; i++) {
+
+      var p = bpNodes[j][i];
+
+      ellipse(
+
+        p.x,
+
+        p.y,
+
+        diameter,
+
+        diameter
+
+      );
+
+    }
+
+  }
+
+}
+
+// =========================================
+// RESET LEARNING
 // =========================================
 
 function keyPressed() {
 
-  // R = restart the time, N = new random pattern.
-
   if (key === "r" || key === "R") {
 
-    chTime = 0;
-
-  }
-
-  if (key === "n" || key === "N") {
-
-    noiseSeed(Math.floor(Math.random() * 100000));
+    bpInitialize();
 
   }
 
@@ -532,21 +1132,21 @@ function keyPressed() {
 // UTILITIES
 // =========================================
 
-function chMix(a, b, t) {
+function bpMix(a, b, t) {
 
   return a + (b - a) * t;
 
 }
 
-function chClamp(x, a, b) {
+function bpClamp(x, a, b) {
 
   return Math.max(a, Math.min(b, x));
 
 }
 
-function chEase(t) {
+function bpEase(t) {
 
-  t = chClamp(t, 0, 1);
+  t = bpClamp(t, 0, 1);
 
   return t * t * (3 - 2 * t);
 

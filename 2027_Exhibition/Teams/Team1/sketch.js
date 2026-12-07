@@ -1,4 +1,3 @@
-
 // REACTIVE SIGNS 2026
 // INTERDEPENDENCE
 // ERROR & CORRECTION
@@ -13,11 +12,16 @@
 // VISUAL SETTINGS
 // =========================================
 
+// Inverted: white on black.
+
+var BACKGROUND_COLOR = 0;
+var FOREGROUND_COLOR = 255;
+
 var FILL_WIDTH = 0.985;
 var FILL_HEIGHT = 0.985;
 
 var LAYER_COUNT = 5;
-var NODES_PER_LAYER = 8;
+var NODES_PER_LAYER = 6;
 
 // One single line between the points.
 var STRING_WEIGHT = 0.0022;
@@ -25,34 +29,91 @@ var STRING_WEIGHT = 0.0022;
 var CIRCLE_SIZE = 0.019;
 var CIRCLE_STROKE = 0.0022;
 
-var PATH_RESOLUTION = 240;
+// Number of points per line (more = smoother)
+var PATH_RESOLUTION = 600;
 
-// Connections between layers
+// Rounds off every sharp corner and tip.
+// Radius in path points: 0 = off, 8 = clean,
+// 14 = very soft.
+var EDGE_SMOOTHING = 8;
+
+// A very soft halo around the lines.
+// 0 = off, 0.1 = subtle.
+var GLOW_STRENGTH = 0.1;
+var GLOW_WIDTH = 5.0;
+
+// Thin connections between the circles of
+// neighbouring layers.
 
 var CROSS_CONNECTIONS = true;
-var CONNECTION_COUNT = 1;
+var CONNECTION_COUNT = 2;
 var CONNECTION_WEIGHT = 0.0014;
 
 // =========================================
 // MOVEMENT SETTINGS
 // =========================================
 
-var FLOW_SPEED = 0.035;
+// Speed of the circles travelling on the lines.
 
-var INPUT_SMOOTHING = 2.0;
-var GEOMETRY_SMOOTHING = 1.5;
+var FLOW_SPEED = 0.012;
 
-var MEMORY_SPEED = 14.0;
+// Smoothing of the raw cursor position.
 
-var ERROR_DEFORMATION = 0.65;
+var INPUT_SMOOTHING = 1.2;
 
-// Number of geometrical configurations.
-// 0-5 are the original shapes, 6-13 are new.
-var SHAPE_COUNT = 14;
+// The 10 base shapes. The sketch rests in one of
+// them and only moves on when the cursor travels
+// far enough:
+//
+// 0 Wave planes
+// 1 Coil
+// 2 Cone coil
+// 3 Vortex
+// 4 Spherical projection
+// 5 Tangent circles (asymmetrical)
+// 6 Intersecting planes
+// 7 Figure eight
+// 8 Stacked wave loops
+// 9 Concentric squares
+
+var SHAPE_COUNT = 10;
 
 // How many shapes the vertical cursor
 // position can shift the selection by.
-var VERTICAL_SHAPE_RANGE = 5.0;
+
+var VERTICAL_SHAPE_RANGE = 4.0;
+
+// How much of the cursor range holds a pure
+// base shape (0.5 = hold only, 0 = never hold).
+// Smaller values = shorter, quicker morphs.
+
+var HOLD_AMOUNT = 0.3;
+
+// Transformation timing (seconds, larger = slower)
+
+// How long the first layer needs to arrive.
+
+var SHAPE_SMOOTH_TIME = 1.6;
+
+// How long every following layer needs to
+// follow the layer before it (creates a ripple).
+
+var LAYER_SMOOTH_TIME = 0.55;
+
+// Layers swirl slightly around the centre
+// while they change shape (radians).
+
+var TRANSITION_TWIST = 0.6;
+
+// How calmly the drawing grows or shrinks to
+// fill the frame (larger = faster).
+
+var SCALE_SMOOTHING = 2.0;
+
+// Learning only adds a very slight tension.
+// 0 = perfectly clean shapes.
+
+var ERROR_DEFORMATION = 0.12;
 
 // =========================================
 // LEARNING SETTINGS
@@ -66,6 +127,8 @@ var TARGET_GAIN = 0.85;
 
 var WEIGHT_LIMIT = 2.5;
 
+var GEOMETRY_SMOOTHING = 1.0;
+
 // =========================================
 // GLOBAL VARIABLES
 // =========================================
@@ -75,13 +138,19 @@ var bpTAU = Math.PI * 2;
 var bpTime = 0;
 var bpTravel = 0;
 var bpLastTime = 0;
+var bpDt = 0;
 
 var bpTarget = 0;
 var bpInput = 0;
 
 // Vertical cursor position, 0 = top, 1 = bottom.
+
 var bpTargetY = 0.5;
 var bpInputY = 0.5;
+
+// Stays at the centre until the mouse has moved.
+
+var bpMouseSeen = false;
 
 var bpWeights = [];
 var bpBiases = [];
@@ -93,9 +162,15 @@ var bpVisualWeights = [];
 var bpVisualErrors = [];
 
 var bpStates = [];
+var bpVelocities = [];
 
 var bpPaths = [];
 var bpNodes = [];
+
+// Smoothed scale that fits the drawing to the frame.
+
+var bpScaleX = 0;
+var bpScaleY = 0;
 
 var bpLoss = 0;
 
@@ -127,11 +202,16 @@ function setup() {
 
 function draw() {
 
-  background(255);
+  background(BACKGROUND_COLOR);
 
   if (width < 1 || height < 1) return;
 
   if (!bpReady) {
+
+    // Start directly in the shape that belongs
+    // to the current cursor position.
+
+    bpInteraction(1000);
 
     bpInitialize();
 
@@ -142,14 +222,12 @@ function draw() {
   var now = millis();
 
   var dt = Math.min(
-
     0.05,
-
     Math.max(0, (now - bpLastTime) / 1000)
-
   );
 
   bpLastTime = now;
+  bpDt = dt;
 
   bpTime += dt;
   bpTravel += dt * FLOW_SPEED;
@@ -180,6 +258,9 @@ function draw() {
 
   // 05 — Draw the network.
 
+  strokeJoin(ROUND);
+  strokeCap(ROUND);
+
   bpDrawStrings();
 
   if (CROSS_CONNECTIONS) {
@@ -196,6 +277,44 @@ function draw() {
 // INITIALIZE THE NEURAL NETWORK
 // =========================================
 
+// The cursor selects a position in the sequence
+// of base shapes. Around every base shape the
+// position is held, so the sketch rests in one
+// clean shape and only morphs in between.
+
+function bpTargetShape() {
+
+  var maxShape = SHAPE_COUNT - 1;
+
+  var horizontal =
+    (bpInput + 1) * 0.5 *
+    (maxShape - VERTICAL_SHAPE_RANGE);
+
+  var vertical =
+    bpInputY * VERTICAL_SHAPE_RANGE;
+
+  var u = bpClamp(
+    horizontal + vertical,
+    0,
+    maxShape
+  );
+
+  var a = Math.floor(u);
+
+  var f = u - a;
+
+  var hold = bpClamp(HOLD_AMOUNT, 0, 0.49);
+
+  var ramp = bpClamp(
+    (f - hold) / Math.max(0.001, 1 - 2 * hold),
+    0,
+    1
+  );
+
+  return Math.min(maxShape, a + ramp);
+
+}
+
 function bpInitialize() {
 
   bpWeights = [];
@@ -206,6 +325,9 @@ function bpInitialize() {
 
   bpGradients = [];
   bpStates = [];
+  bpVelocities = [];
+
+  var startShape = bpTargetShape();
 
   for (var j = 0; j < LAYER_COUNT; j++) {
 
@@ -219,7 +341,11 @@ function bpInitialize() {
 
     bpVisualErrors.push(0);
 
-    bpStates.push(0);
+    // Every layer starts in the current shape.
+
+    bpStates.push(startShape);
+
+    bpVelocities.push(0);
 
   }
 
@@ -245,17 +371,30 @@ function windowResized() {
 
 function bpInteraction(dt) {
 
-  var x = mouseX / width;
-  var y = mouseY / height;
+  var x = 0.5;
+  var y = 0.5;
+
+  // p5 reports 0, 0 until the mouse has moved.
+
+  if (mouseX !== 0 || mouseY !== 0) {
+
+    bpMouseSeen = true;
+
+  }
+
+  if (bpMouseSeen) {
+
+    x = mouseX / width;
+    y = mouseY / height;
+
+  }
 
   // Poster tracking compatibility.
 
   if (
-
     typeof poster !== "undefined" &&
     poster &&
     poster.posNormal
-
   ) {
 
     if (Number.isFinite(poster.posNormal.x)) {
@@ -284,15 +423,12 @@ function bpInteraction(dt) {
   // Smooth the incoming information.
 
   var blend =
-
     1 - Math.exp(-dt * INPUT_SMOOTHING);
 
   bpInput +=
-
     (bpTarget - bpInput) * blend;
 
   bpInputY +=
-
     (bpTargetY - bpInputY) * blend;
 
 }
@@ -308,9 +444,7 @@ function bpForward() {
   for (var j = 0; j < LAYER_COUNT; j++) {
 
     var z =
-
       bpActivations[j] * bpWeights[j] +
-
       bpBiases[j];
 
     var activation = Math.tanh(z);
@@ -360,7 +494,6 @@ function bpBackward(dt) {
     // Gradients for weight and bias.
 
     var weightGradient =
-
       delta * bpActivations[j];
 
     var biasGradient = delta;
@@ -374,31 +507,21 @@ function bpBackward(dt) {
     // Gradient descent.
 
     bpWeights[j] -=
-
       LEARNING_RATE * weightGradient * dt;
 
     bpBiases[j] -=
-
       LEARNING_RATE * biasGradient * dt;
 
     bpWeights[j] = bpClamp(
-
       bpWeights[j],
-
       -WEIGHT_LIMIT,
-
       WEIGHT_LIMIT
-
     );
 
     bpBiases[j] = bpClamp(
-
       bpBiases[j],
-
       -WEIGHT_LIMIT,
-
       WEIGHT_LIMIT
-
     );
 
     delta *= oldWeight;
@@ -411,66 +534,70 @@ function bpBackward(dt) {
 // GEOMETRICAL MEMORY
 // =========================================
 
+// Critically damped spring: accelerates gently,
+// glides, and settles without overshooting.
+
+function bpSmoothDamp(j, target, smoothTime, dt) {
+
+  if (dt <= 0) return bpStates[j];
+
+  var omega = 2 / Math.max(0.0001, smoothTime);
+
+  var x = omega * dt;
+
+  var decay =
+    1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
+
+  var change = bpStates[j] - target;
+
+  var temp = (bpVelocities[j] + omega * change) * dt;
+
+  bpVelocities[j] =
+    (bpVelocities[j] - omega * temp) * decay;
+
+  return target + (change + temp) * decay;
+
+}
+
 function bpUpdateGeometry(dt) {
 
   var blend =
-
     1 - Math.exp(-dt * GEOMETRY_SMOOTHING);
 
-  var memory =
+  // The first layer glides towards the shape
+  // selected by the viewer. Every other layer
+  // follows the layer before it, which makes
+  // the transformation ripple through the stack.
 
-    1 - Math.exp(-dt * MEMORY_SPEED);
-
-  var maxShape = SHAPE_COUNT - 1;
-
-  // The viewer's position determines
-  // the desired spatial organization.
-  // Horizontal movement walks through the
-  // sequence of shapes, vertical movement
-  // shifts the selection further
-  // (top = lower shapes, bottom = higher shapes).
-
-  var horizontal =
-
-    (bpInput + 1) * 0.5 *
-
-    (maxShape - VERTICAL_SHAPE_RANGE);
-
-  var vertical =
-
-    bpInputY * VERTICAL_SHAPE_RANGE;
-
-  var targetShape = horizontal + vertical;
-
-  bpStates[0] +=
-
-    (targetShape - bpStates[0]) * blend;
+  bpStates[0] = bpSmoothDamp(
+    0,
+    bpTargetShape(),
+    SHAPE_SMOOTH_TIME,
+    dt
+  );
 
   for (var j = 1; j < LAYER_COUNT; j++) {
 
-    bpStates[j] +=
-
-      (bpStates[j - 1] - bpStates[j]) *
-
-      memory;
+    bpStates[j] = bpSmoothDamp(
+      j,
+      bpStates[j - 1],
+      LAYER_SMOOTH_TIME,
+      dt
+    );
 
   }
 
   // The actual neural network parameters
-  // determine the deformation of each layer.
+  // determine a very slight deformation.
 
   for (var j = 0; j < LAYER_COUNT; j++) {
 
     bpVisualWeights[j] +=
-
       (bpWeights[j] - bpVisualWeights[j]) *
-
       blend;
 
     bpVisualErrors[j] +=
-
       (bpGradients[j] - bpVisualErrors[j]) *
-
       blend;
 
   }
@@ -478,7 +605,7 @@ function bpUpdateGeometry(dt) {
 }
 
 // =========================================
-// GEOMETRICAL CONFIGURATIONS (14)
+// GEOMETRICAL CONFIGURATIONS (10)
 // =========================================
 
 function bpGeometry(k, t, j) {
@@ -493,48 +620,105 @@ function bpGeometry(k, t, j) {
   var x = 0;
   var y = 0;
 
-  // 01 — COMPRESSION
-  // Horizontal geometrical planes.
+  // 00 — WAVE PLANES
+  // Horizontal planes carrying a standing wave,
+  // each one shifted in phase.
 
   if (k === 0) {
 
     x = 0.46 * c;
 
-    y = q * 0.40 +
-
-      (0.012 + 0.065 * q * q) * s;
+    y = q * 0.36 +
+      0.07 * Math.sin(3 * t + q * 2.2);
 
   }
 
-  // 02 — SPHERICAL PROJECTION
+  // 01 — COIL
+  // Stacked, slightly tilted rings that overlap
+  // like the turns of a spring.
 
   else if (k === 1) {
+
+    x = 0.46 * c;
+
+    y = q * 0.30 +
+      0.16 * s +
+      0.05 * c;
+
+  }
+
+  // 02 — CONE COIL
+  // The same spring, tapering towards the bottom.
+
+  else if (k === 2) {
+
+    var taper = 1 - 0.6 * v;
+
+    x = 0.46 * taper * c;
+
+    y = q * 0.32 +
+      taper * (0.15 * s + 0.04 * c);
+
+  }
+
+  // 03 — VORTEX
+  // Tilted rings that shrink, drift and wind
+  // downwards like a loose spiral.
+  // Clearly asymmetrical.
+
+  else if (k === 3) {
+
+    var ra = 0.46 * (1 - 0.60 * v);
+
+    var rb = 0.22 * (1 - 0.30 * v);
+
+    var tilt = -0.30 * (1 - 0.5 * v);
+
+    var vx = ra * c;
+    var vy = rb * s;
+
+    x = vx * Math.cos(tilt) -
+      vy * Math.sin(tilt) +
+      (0.10 * v - 0.04);
+
+    y = vx * Math.sin(tilt) +
+      vy * Math.cos(tilt) +
+      (-0.30 + 0.60 * v);
+
+  }
+
+  // 04 — SPHERICAL PROJECTION
+  // Latitudes of a sphere. Symmetrical.
+
+  else if (k === 4) {
 
     var latitude = q * 1.35;
 
     x = 0.46 * Math.cos(latitude) * c;
 
     y = 0.43 * Math.sin(latitude) +
-
       0.085 * Math.cos(latitude) * s;
 
   }
 
-  // 03 — SHARED AXIS
+  // 05 — TANGENT CIRCLES
+  // Nested circles that all touch in one point
+  // on the right. Clearly asymmetrical.
 
-  else if (k === 2) {
+  else if (k === 5) {
 
-    x = q * 0.20 * (1 - c) +
+    var w = 0.12 + 0.88 * v;
 
-      0.025 * c;
+    x = 0.46 - 0.46 * w * (1 - c);
 
-    y = 0.46 * s;
+    y = 0.46 * w * s;
 
   }
 
-  // 04 — INTERSECTING PLANES
+  // 06 — INTERSECTING PLANES
+  // A fan of ellipses around the centre.
 
-  else if (k === 3) {
+  else if (k === 6) {
 
     var angle = q * 1.2;
 
@@ -542,45 +726,17 @@ function bpGeometry(k, t, j) {
     var py = 0.46 * s;
 
     x = px * Math.cos(angle) -
-
       py * Math.sin(angle);
 
     y = px * Math.sin(angle) +
-
       py * Math.cos(angle);
 
   }
 
-  // 05 — OPTICAL FOLD
-
-  else if (k === 4) {
-
-    x = 0.32 * c +
-
-      q * 0.12 * Math.sin(2 * t);
-
-    y = 0.46 * s +
-
-      q * 0.025 * c;
-
-  }
-
-  // 06 — ASYMMETRICAL ORBITS
-
-  else if (k === 5) {
-
-    var r = 1 - v * 0.55;
-
-    x = 0.32 * r * c + q * 0.14;
-
-    y = 0.34 * r * s + q * 0.14;
-
-  }
-
   // 07 — FIGURE EIGHT
-  // Lemniscate that opens up across layers.
+  // Lemniscates, nested.
 
-  else if (k === 6) {
+  else if (k === 7) {
 
     x = 0.46 * s;
 
@@ -588,103 +744,50 @@ function bpGeometry(k, t, j) {
 
   }
 
-  // 08 — TREFOIL
-  // Three-petal rose, nested.
-
-  else if (k === 7) {
-
-    var rose = (0.55 + 0.45 * Math.cos(3 * t)) *
-
-      (0.45 + 0.55 * v);
-
-    x = 0.46 * rose * c;
-
-    y = 0.46 * rose * s;
-
-  }
-
-  // 09 — SQUARE FIELD
-  // Superellipse, rotating slightly per layer.
+  // =========================================
+  // 08 — STACKED WAVE LOOPS
+  // NEW SHAPE
+  // =========================================
+  //
+  // Five horizontal loops stacked vertically.
+  // The upper layers form flowing S-curves,
+  // the central layer forms a figure eight,
+  // and the lower layers mirror the upper ones.
 
   else if (k === 8) {
 
-    var sx = Math.sign(c) * Math.pow(Math.abs(c), 0.45);
-    var sy = Math.sign(s) * Math.pow(Math.abs(s), 0.45);
-
-    var rot = q * 0.35;
-
-    var size = 0.50 - 0.18 * (1 - v);
-
-    x = size * (sx * Math.cos(rot) - sy * Math.sin(rot));
-
-    y = size * (sx * Math.sin(rot) + sy * Math.cos(rot));
-
-  }
-
-  // 10 — LISSAJOUS
-  // Phase-shifted resonance.
-
-  else if (k === 9) {
-
-    x = 0.46 * Math.sin(2 * t + q * 0.7);
-
-    y = 0.46 * Math.sin(3 * t);
-
-  }
-
-  // 11 — WAVE PLANES
-  // Horizontal planes carrying a standing wave.
-
-  else if (k === 10) {
-
     x = 0.46 * c;
 
-    y = q * 0.36 +
-
-      0.07 * Math.sin(3 * t + q * 2.2);
-
-  }
-
-  // 12 — ASTROID
-  // Four-pointed star, shrinking inwards.
-
-  else if (k === 11) {
-
-    var shrink = 1 - v * 0.55;
-
-    x = 0.46 * shrink * c * c * c;
-
-    y = 0.46 * shrink * s * s * s;
+    y = q * 0.36 -
+      q * 0.075 * Math.sin(Math.PI * c) +
+      (0.045 + 0.025 * (1 - Math.abs(q))) *
+      Math.sin(2 * t);
 
   }
 
-  // 13 — HYPOTROCHOID
-  // Looping rosette, twisted per layer.
-
-  else if (k === 12) {
-
-    var hx = 0.33 * c + 0.13 * Math.cos(4 * t);
-
-    var hy = 0.33 * s - 0.13 * Math.sin(4 * t);
-
-    var twist = q * 0.45;
-
-    x = hx * Math.cos(twist) - hy * Math.sin(twist);
-
-    y = hx * Math.sin(twist) + hy * Math.cos(twist);
-
-  }
-
-  // 14 — CARDIOID
-  // Heart-like curve, nested.
+  // 09 — CONCENTRIC SQUARES
+  // Rounded squares that alternate with diamonds.
 
   else {
 
-    var scale = 0.5 + 0.5 * v;
+    var sx =
+      Math.sign(c) * Math.pow(Math.abs(c), 0.55);
 
-    x = scale * (0.20 * (2 * c - Math.cos(2 * t)) + 0.19);
+    var sy =
+      Math.sign(s) * Math.pow(Math.abs(s), 0.55);
 
-    y = scale * 0.20 * (2 * s - Math.sin(2 * t));
+    var turned = j % 2 === 1;
+
+    var rot = turned ? Math.PI / 4 : 0;
+
+    var size = 0.50 * (0.25 + 0.75 * v) *
+      (turned ? 0.74 : 1);
+
+    x = size *
+      (sx * Math.cos(rot) - sy * Math.sin(rot));
+
+    y = size *
+      (sx * Math.sin(rot) + sy * Math.cos(rot));
 
   }
 
@@ -708,13 +811,24 @@ function bpPoint(t, j) {
 
   var blend = bpEase(state - a);
 
-  var p = bpGeometry(a, t, j);
+  // While a layer changes shape it swirls
+  // slightly around the centre.
 
-  var q = bpGeometry(b, t, j);
+  var v = j / Math.max(1, LAYER_COUNT - 1);
 
-  var x = bpMix(p.x, q.x, blend);
+  var q = v * 2 - 1;
 
-  var y = bpMix(p.y, q.y, blend);
+  var twist =
+    Math.sin(blend * Math.PI) *
+    q * TRANSITION_TWIST;
+
+  var p = bpGeometry(a, t + twist, j);
+
+  var r = bpGeometry(b, t + twist, j);
+
+  var x = bpMix(p.x, r.x, blend);
+
+  var y = bpMix(p.y, r.y, blend);
 
   // Learned weight.
 
@@ -724,26 +838,15 @@ function bpPoint(t, j) {
 
   var error = bpVisualErrors[j];
 
-  // Changes in the learned parameters
-  // influence the shape of each layer.
+  // Slight tension from learning.
 
-  x += weight * 0.045 * Math.sin(2 * t);
+  x += ERROR_DEFORMATION *
+    (weight * 0.045 + error * 0.20) *
+    Math.sin(2 * t);
 
-  y += weight * 0.025 * Math.cos(t);
-
-  // Errors introduce temporary tension.
-
-  x += error *
-
-    ERROR_DEFORMATION *
-
-    0.20 * Math.sin(2 * t);
-
-  y += error *
-
-    ERROR_DEFORMATION *
-
-    0.12 * Math.cos(t);
+  y += ERROR_DEFORMATION *
+    (weight * 0.025 + error * 0.12) *
+    Math.cos(t);
 
   return { x: x, y: y };
 
@@ -783,25 +886,40 @@ function bpGeneratePaths() {
   }
 
   // Scale each axis independently so the
-  // composition always fills the frame.
-  // The circle radius is reserved as margin
-  // so the outermost nodes are not cut off.
+  // composition fills the frame. The circle
+  // radius is reserved as margin so the
+  // outermost nodes are not cut off.
 
   var unit = Math.min(width, height);
 
   var margin = unit * CIRCLE_SIZE;
 
-  var sx =
-
+  var targetX =
     Math.max(1, width * FILL_WIDTH - margin) /
-
     Math.max(0.0001, maxX * 2);
 
-  var sy =
-
+  var targetY =
     Math.max(1, height * FILL_HEIGHT - margin) /
-
     Math.max(0.0001, maxY * 2);
+
+  // The scale shrinks at once when needed but
+  // grows back slowly, so the frame stays calm.
+
+  if (bpScaleX <= 0 || bpScaleY <= 0) {
+
+    bpScaleX = targetX;
+    bpScaleY = targetY;
+
+  }
+
+  var scaleBlend =
+    1 - Math.exp(-bpDt * SCALE_SMOOTHING);
+
+  bpScaleX += (targetX - bpScaleX) * scaleBlend;
+  bpScaleY += (targetY - bpScaleY) * scaleBlend;
+
+  bpScaleX = Math.min(bpScaleX, targetX);
+  bpScaleY = Math.min(bpScaleY, targetY);
 
   for (var j = 0; j < bpPaths.length; j++) {
 
@@ -809,13 +927,18 @@ function bpGeneratePaths() {
 
     for (var i = 0; i < path.length; i++) {
 
-      path[i].x = width * 0.5 + path[i].x * sx;
+      path[i].x =
+        width * 0.5 + path[i].x * bpScaleX;
 
-      path[i].y = height * 0.5 + path[i].y * sy;
+      path[i].y =
+        height * 0.5 + path[i].y * bpScaleY;
 
     }
 
-    bpPaths[j] = bpResample(path);
+    // Even spacing first, then round off
+    // every corner.
+
+    bpPaths[j] = bpSmoothPath(bpResample(path));
 
   }
 
@@ -840,11 +963,8 @@ function bpResample(path) {
     var b = path[(i + 1) % count];
 
     total += Math.hypot(
-
       b.x - a.x,
-
       b.y - a.y
-
     );
 
     distances.push(total);
@@ -860,11 +980,8 @@ function bpResample(path) {
     var target = i / count * total;
 
     while (
-
       index < count - 1 &&
-
       distances[index + 1] < target
-
     ) {
 
       index++;
@@ -872,15 +989,10 @@ function bpResample(path) {
     }
 
     var f =
-
       (target - distances[index]) /
-
       Math.max(
-
         0.000001,
-
         distances[index + 1] - distances[index]
-
       );
 
     var a = path[index];
@@ -892,6 +1004,74 @@ function bpResample(path) {
       x: bpMix(a.x, b.x, f),
 
       y: bpMix(a.y, b.y, f)
+
+    });
+
+  }
+
+  return result;
+
+}
+
+// =========================================
+// EDGE SMOOTHING
+// =========================================
+
+// Gaussian blur along the closed line.
+// Sharp tips and cusps become soft curves,
+// smooth parts are left untouched.
+
+function bpSmoothPath(path) {
+
+  var radius = Math.round(EDGE_SMOOTHING);
+
+  if (radius < 1) return path;
+
+  var count = path.length;
+
+  var sigma = radius * 0.5;
+
+  var weights = [];
+
+  var sum = 0;
+
+  for (var k = -radius; k <= radius; k++) {
+
+    var w = Math.exp(
+      -(k * k) / (2 * sigma * sigma)
+    );
+
+    weights.push(w);
+
+    sum += w;
+
+  }
+
+  var result = [];
+
+  for (var i = 0; i < count; i++) {
+
+    var x = 0;
+    var y = 0;
+
+    for (var k = -radius; k <= radius; k++) {
+
+      var p =
+        path[((i + k) % count + count) % count];
+
+      var w = weights[k + radius];
+
+      x += p.x * w;
+
+      y += p.y * w;
+
+    }
+
+    result.push({
+
+      x: x / sum,
+
+      y: y / sum
 
     });
 
@@ -946,11 +1126,8 @@ function bpGenerateNodes() {
     for (var i = 0; i < NODES_PER_LAYER; i++) {
 
       var phase =
-
         i / NODES_PER_LAYER +
-
         bpTravel * direction +
-
         j * 0.027;
 
       var p = bpSample(j, phase);
@@ -971,19 +1148,13 @@ function bpGenerateNodes() {
 // DRAW SINGLE OPTICAL LINES
 // =========================================
 
-function bpDrawStrings() {
-
-  var unit = Math.min(width, height);
+function bpDrawLoops(weight, col) {
 
   noFill();
 
-  stroke(0);
+  stroke(col);
 
-  strokeWeight(
-
-    Math.max(0.5, unit * STRING_WEIGHT)
-
-  );
+  strokeWeight(weight);
 
   // One continuous closed line per layer,
   // running through all of its points.
@@ -1006,6 +1177,35 @@ function bpDrawStrings() {
 
 }
 
+function bpDrawStrings() {
+
+  var unit = Math.min(width, height);
+
+  var weight = Math.max(
+    0.5,
+    unit * STRING_WEIGHT
+  );
+
+  // Soft halo.
+
+  if (GLOW_STRENGTH > 0) {
+
+    var glow = color(FOREGROUND_COLOR);
+
+    glow.setAlpha(
+      255 * bpClamp(GLOW_STRENGTH, 0, 1)
+    );
+
+    bpDrawLoops(weight * GLOW_WIDTH, glow);
+
+  }
+
+  // Crisp line.
+
+  bpDrawLoops(weight, color(FOREGROUND_COLOR));
+
+}
+
 // =========================================
 // DRAW INTERDEPENDENT CONNECTIONS
 // =========================================
@@ -1016,12 +1216,10 @@ function bpDrawConnections() {
 
   noFill();
 
-  stroke(0);
+  stroke(FOREGROUND_COLOR);
 
   strokeWeight(
-
     Math.max(0.35, unit * CONNECTION_WEIGHT)
-
   );
 
   for (var j = 0; j < LAYER_COUNT - 1; j++) {
@@ -1029,21 +1227,16 @@ function bpDrawConnections() {
     for (var i = 0; i < CONNECTION_COUNT; i++) {
 
       var index =
-
-        Math.floor(i * NODES_PER_LAYER /
-
-        CONNECTION_COUNT);
+        Math.floor(
+          i * NODES_PER_LAYER / CONNECTION_COUNT
+        );
 
       var a = bpNodes[j][
-
         (index + j) % NODES_PER_LAYER
-
       ];
 
       var b = bpNodes[j + 1][
-
         (index + j + 2) % NODES_PER_LAYER
-
       ];
 
       var my = (a.y + b.y) * 0.5;
@@ -1053,15 +1246,10 @@ function bpDrawConnections() {
       var tension = error * unit * 0.15;
 
       bezier(
-
         a.x, a.y,
-
         a.x + tension, my,
-
         b.x - tension, my,
-
         b.x, b.y
-
       );
 
     }
@@ -1071,7 +1259,7 @@ function bpDrawConnections() {
 }
 
 // =========================================
-// DRAW HOLLOW CIRCLES
+// DRAW FILLED CIRCLES
 // =========================================
 
 function bpDrawCircles() {
@@ -1080,14 +1268,12 @@ function bpDrawCircles() {
 
   var diameter = unit * CIRCLE_SIZE;
 
-  fill(0);
+  fill(FOREGROUND_COLOR);
 
-  stroke(0);
+  stroke(FOREGROUND_COLOR);
 
   strokeWeight(
-
     Math.max(0.8, unit * CIRCLE_STROKE)
-
   );
 
   for (var j = 0; j < bpNodes.length; j++) {
@@ -1097,15 +1283,10 @@ function bpDrawCircles() {
       var p = bpNodes[j][i];
 
       ellipse(
-
         p.x,
-
         p.y,
-
         diameter,
-
         diameter
-
       );
 
     }
@@ -1144,11 +1325,14 @@ function bpClamp(x, a, b) {
 
 }
 
+// Quintic ease in/out: very soft start and end.
+
 function bpEase(t) {
 
   t = bpClamp(t, 0, 1);
 
-  return t * t * (3 - 2 * t);
+  return t * t * t * (t * (t * 6 - 15) + 10);
 
 }
+
 // Silas
