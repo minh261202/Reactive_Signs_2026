@@ -25,6 +25,9 @@
 //                     more the faster and closer you walk
 //   standing still -> thick roots sprout at eye height in front of you
 //   left / right   -> the room turns;  coming close -> it tilts and zooms in
+//   a second person comes in -> the roots dissolve into spores and it starts again
+// Twist and turn: deeper than the screen the hall bends like a snake and twists
+// around itself, slowly changing, quicker while people move.
 // When nobody moves for a while, the camera drifts slowly by itself.
 // Click to plant new mycelium.   Keys:  R = restart   S = save PNG
 
@@ -41,7 +44,7 @@ const CAM_BREATH_DOLLY = 70; // how far the camera moves in and out with each br
 const CAM_BREATH_SWAY = 0.035; // how much the camera sways and nods (radians)
 const CAM_BREATH_ROLL = 0.025; // how much the camera rolls (radians)
 const CAM_BREATH_WAKE = 6;   // movement speed at which the camera breathes fully
-const GROW_SPEED = 0.5;      // 0..1, how fast the mycelium grows on its own
+const GROW_SPEED = 0.1;      // 0..1, how fast the mycelium grows on its own
 const MAX_TIPS = 500;        // max growing mycelium tips at once
 const MAP_STEER = 0.9;       // how strongly strands follow the hidden photo
 const FEATHER = 0.18;        // chance per step that a thin end grows a feather shoot
@@ -65,6 +68,14 @@ const SPORE_COUNT = 1800;    // how many spores the roots break into
 const SPORE_TIME = 9;        // seconds the spores fly before everything starts again
 const SPORE_PULL = 0.35;     // how hard the hall pulls the spores into the distance
 const SPORE_SIZE = 2.2;      // size of a spore up close (px)
+// twist and turn: the hall bends like a snake and twists around itself, more the deeper it goes
+const TURN = 0.22;           // how far the hall bends left/right and up/down
+const TWIST = 0.07;          // how much the hall twists around itself (per step of depth)
+const TURN_SPEED = 0.12;     // how fast the bends and twists change when calm
+const TURN_MOVE = 0.04;      // how much movement speeds them up
+// a second person
+const SECOND_HOLD = 600;     // ms a second person must be there before the roots are cleared
+const SECOND_REARM = 2000;   // ms with fewer than two people before it can happen again
 // people (RealSense above the room; without it the mouse is one person)
 const NEAR_IS_TOP = true;    // the camera's top edge is the side next to the screen (false = bottom edge)
 const FLIP_X = false;        // extra left/right mirror; the tracker already flips its image, so leave off
@@ -94,6 +105,11 @@ let lastMove = 0;            // time of the visitor's last movement
 let idleBlend = 0;           // 0 = visitor steers the camera, 1 = camera drifts alone
 let isIdle = false;
 let people = [];             // everyone the camera sees: x, closeness, speed, how long standing
+let crowdSince = 0;          // when a second person came in (ms), 0 = fewer than two
+let loneSince = 0;           // when it went back to fewer than two (ms)
+let crowdArmed = true;       // false after a clear, until people have been alone a while
+let warpT = 0;               // time of the bends and twists
+let warpX = 0, warpY = 0, warpTw = 0; // this frame's bend phases and twist
 let U = 1;                   // world unit, scales with the canvas
 let zoom = 1;                // current camera zoom (follows the visitor's height)
 let cosY = 1, sinY = 0, cosP = 1, sinP = 0, cosR = 1, sinR = 0;
@@ -162,6 +178,7 @@ function draw() {
   if (!gmap) return; // still loading
 
   updatePeople();
+  checkCrowd();
   // the fastest walker drives the breathing and the trails;
   // where people stand turns the camera, the closest one brings it near
   let v = 0, sumX = 0, closest = 0;
@@ -187,6 +204,7 @@ function draw() {
   const vy = 1 - 2 * closest;
   px = lerp(px, lerp(vx, constrain(driftX, -1, 1), idleBlend), 0.06);
   py = lerp(py, lerp(vy, constrain(driftY, -1, 1), idleBlend), 0.06);
+  updateWarp();
   breatheCamera();
   updateCamera();
 
@@ -251,6 +269,19 @@ function updateCamera() {
 
 // world point -> screen; result in P (x, y and perspective scale s)
 function project(x, y, z) {
+  // bent space: deeper than the screen the hall twists around its middle
+  // and bends sideways, so everything in it (walls, roots, spores) goes along
+  if (z < 0) {
+    const u = -z / (FOCAL * U);                      // depth in lens lengths
+    const a = u * warpTw;
+    const ca = Math.cos(a), sa = Math.sin(a);
+    const xr = x * ca - y * sa;
+    y = x * sa + y * ca;
+    x = xr;
+    const f = FOCAL * U * TURN * u;
+    x += f * Math.sin(u * 0.45 + warpX);
+    y += f * Math.sin(u * 0.35 + warpY);
+  }
   const x1 = x * cosY + z * sinY;
   const z1 = -x * sinY + z * cosY;
   const y1 = y * cosP - z1 * sinP;
@@ -456,6 +487,32 @@ function updatePeople() {
     }
   }
   people = now;
+}
+
+// the hall's bends and twists drift slowly, quicker while people move
+function updateWarp() {
+  warpT += (TURN_SPEED + mouseSpeed * TURN_MOVE) / 60;
+  warpX = warpT * 0.9 + 6 * noise(warpT * 0.1, 3);
+  warpY = warpT * 0.7 + 6 * noise(warpT * 0.1, 9);
+  warpTw = TWIST * (2 * noise(warpT * 0.15, 21) - 1) * 2;
+}
+
+// a second person walks in: the roots dissolve into spores and fly off,
+// and it all starts again. Only once per visit of two or more.
+function checkCrowd() {
+  const now = millis();
+  if (people.length >= 2) {
+    loneSince = 0;
+    if (!crowdSince) crowdSince = now;
+    if (crowdArmed && !sporing && now - crowdSince > SECOND_HOLD) {
+      releaseSpores();
+      crowdArmed = false;
+    }
+  } else {
+    crowdSince = 0;
+    if (!loneSince) loneSince = now;
+    if (now - loneSince > SECOND_REARM) crowdArmed = true;
+  }
 }
 
 // planting keeps the roots from turning into spores early
