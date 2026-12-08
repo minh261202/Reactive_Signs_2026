@@ -1,15 +1,17 @@
 // MYCELIUM ROOM — black & white, the mycelium inside an endless living room
 // Room:   (after the screen recording in this folder) a corridor of nested
-//         frames running deep into a vanishing point. Its walls are a grid of
-//         tiles; when the visitor moves, the tiles fill in as a checkerboard.
-//         The walls are alive: they swell and narrow in slow waves that travel
-//         down the corridor, and the whole room flows toward you, faster the
-//         more you move. Left/right and up/down turn the camera, so the
-//         vanishing point swings across the screen.
+//         frames running deep into a vanishing point. The room itself is
+//         never drawn: its grid of tiles only shows where roots lie on it.
+//         Roots on a grid line light up, roots between the lines stay dim, so
+//         the grid is revealed by the roots, more clearly the more they grow.
+//         The grid flows toward you (faster the more you move), so its rings
+//         of light travel through the roots; while you move, roots on every
+//         other tile brighten too, a checkerboard. Left/right and up/down turn
+//         the camera, so the vanishing point swings across the screen.
 // (Based on Team 2's "Mycelium 3D"; the earlier Team 12 sketch is in
 //  "sketch before room.js".)
 // Roots:  3D mycelium growing along the walls of the room, from right next to
-//         you deep down the corridor
+//         you deep down the corridor, and drawn to the grid's lines
 //         (redrawn in perspective every frame). A hidden growth map steers
 //         it: freshly generated lightning bolts (new ones every restart), or
 //         the photo images/mycelium-map.jpg (see MAP_SOURCE). Strands seek the
@@ -26,8 +28,6 @@
 //   standing still -> thick roots sprout at eye height in front of you
 //   left / right   -> the room turns;  coming close -> it tilts and zooms in
 //   a second person comes in -> the roots dissolve into spores and it starts again
-// Twist and turn: deeper than the screen the hall bends like a snake and twists
-// around itself, slowly changing, quicker while people move.
 // When nobody moves for a while, the camera drifts slowly by itself.
 // Click to plant new mycelium.   Keys:  R = restart   S = save PNG
 
@@ -68,11 +68,6 @@ const SPORE_COUNT = 1800;    // how many spores the roots break into
 const SPORE_TIME = 9;        // seconds the spores fly before everything starts again
 const SPORE_PULL = 0.35;     // how hard the hall pulls the spores into the distance
 const SPORE_SIZE = 2.2;      // size of a spore up close (px)
-// twist and turn: the hall bends like a snake and twists around itself, more the deeper it goes
-const TURN = 0.22;           // how far the hall bends left/right and up/down
-const TWIST = 0.07;          // how much the hall twists around itself (per step of depth)
-const TURN_SPEED = 0.12;     // how fast the bends and twists change when calm
-const TURN_MOVE = 0.04;      // how much movement speeds them up
 // a second person
 const SECOND_HOLD = 600;     // ms a second person must be there before the roots are cleared
 const SECOND_REARM = 2000;   // ms with fewer than two people before it can happen again
@@ -89,11 +84,12 @@ const ROOM_DEPTH = 10000;    // how far the corridor runs into the distance
 const ROOM_CELL = 80;        // size of one wall tile
 const ROOM_FLOW = 0.6;       // how fast the walls flow toward you when calm
 const ROOM_FLOW_MOVE = 0.25; // extra flow for every bit of movement
-const ROOM_SWELL = 0.12;     // how much the walls swell in and out (part of the room size)
-const ROOM_CHECK_MAX = 0.12; // brightest the checkerboard tiles get (0..1), low keeps the room dark
 const ROOM_CHECK_WAKE = 25;  // movement speed at which the checkerboard is fully there
-const ROOM_LINES = 0.35;     // brightness of the wall grid lines near you
-const ROOM_BANDS = 8;        // depth steps for fading (more = smoother, slower)
+// the grid, revealed only by the roots
+const REVEAL_WIDTH = 7;      // how wide a grid line is: roots this close (px) light up
+const REVEAL_DIM = 0.22;     // brightness of roots between the lines (1 = no difference)
+const REVEAL_CHECK = 0.35;   // how much roots on the checkerboard tiles brighten while you move
+const GRID_PULL = 0.85;      // how strongly roots are drawn to grow along the grid lines
 
 // ── state ──
 let mapImg;                  // hidden growth map
@@ -108,8 +104,6 @@ let people = [];             // everyone the camera sees: x, closeness, speed, h
 let crowdSince = 0;          // when a second person came in (ms), 0 = fewer than two
 let loneSince = 0;           // when it went back to fewer than two (ms)
 let crowdArmed = true;       // false after a clear, until people have been alone a while
-let warpT = 0;               // time of the bends and twists
-let warpX = 0, warpY = 0, warpTw = 0; // this frame's bend phases and twist
 let U = 1;                   // world unit, scales with the canvas
 let zoom = 1;                // current camera zoom (follows the visitor's height)
 let cosY = 1, sinY = 0, cosP = 1, sinP = 0, cosR = 1, sinR = 0;
@@ -124,7 +118,6 @@ const M = 90;                // extra border, so turning the camera never shows 
 let segs = new Float32Array(MAX_SEGS * 7); // root segments in 3D: x0 y0 z0 x1 y1 z1 width
 let segCount = 0;
 let rootAlpha = 1;           // fades the roots out before a restart
-let zSeed = 0;
 const CELL = 5;
 let grid, cols, rows;
 let tips = [];
@@ -139,7 +132,6 @@ let spores = [];
 let startFrame = 0;
 let roomScroll = 0;          // how far the room has flowed toward the viewer
 let roomCheck = 0;           // 0 = grid only, 1 = full checkerboard
-let roomX, roomY, roomD;     // projected wall points and their depth (0 near .. 1 far)
 
 
 async function setup() {
@@ -204,7 +196,6 @@ function draw() {
   const vy = 1 - 2 * closest;
   px = lerp(px, lerp(vx, constrain(driftX, -1, 1), idleBlend), 0.06);
   py = lerp(py, lerp(vy, constrain(driftY, -1, 1), idleBlend), 0.06);
-  updateWarp();
   breatheCamera();
   updateCamera();
 
@@ -213,7 +204,7 @@ function draw() {
   fill(...BG, map(mouseSpeed, 0, 30, TRAIL_CALM, TRAIL_FAST, true));
   rect(0, 0, width, height);
 
-  drawRoom();            // the living room around everything
+  updateRoom();          // the hidden grid flows toward you
   walkGrow();            // people walking by / standing still sprout roots
   growMycelium();        // middle layer
   drawRoots();
@@ -269,19 +260,6 @@ function updateCamera() {
 
 // world point -> screen; result in P (x, y and perspective scale s)
 function project(x, y, z) {
-  // bent space: deeper than the screen the hall twists around its middle
-  // and bends sideways, so everything in it (walls, roots, spores) goes along
-  if (z < 0) {
-    const u = -z / (FOCAL * U);                      // depth in lens lengths
-    const a = u * warpTw;
-    const ca = Math.cos(a), sa = Math.sin(a);
-    const xr = x * ca - y * sa;
-    y = x * sa + y * ca;
-    x = xr;
-    const f = FOCAL * U * TURN * u;
-    x += f * Math.sin(u * 0.45 + warpX);
-    y += f * Math.sin(u * 0.35 + warpY);
-  }
   const x1 = x * cosY + z * sinY;
   const z1 = -x * sinY + z * cosY;
   const y1 = y * cosP - z1 * sinP;
@@ -311,7 +289,6 @@ function startMycelium() {
   bh = height + 2 * M;
   segCount = 0;
   rootAlpha = 1;
-  zSeed = random(1000);
   cols = ceil(bw / CELL);
   rows = ceil(bh / CELL);
   grid = new Int32Array(cols * rows).fill(0);
@@ -364,6 +341,17 @@ function buildGrowthMap() {
 
   // stretch the contrast, then soften so strands can "feel" a vein nearby
   for (let i = 0; i < m.length; i++) m[i] = constrain((m[i] - lo) / max(hi - lo, 0.001), 0, 1);
+  // the grid's lines: bright veins, so roots tend to grow along them
+  const wide = REVEAL_WIDTH * 1.6 * U;
+  for (let cy = 0; cy < rows; cy++) {
+    for (let cx = 0; cx < cols; cx++) {
+      toWorld((cx + 0.5) * CELL, (cy + 0.5) * CELL);
+      gridAt(W.x, W.y, W.z, 0);
+      const line = max(Math.exp(-((GR.across / wide) ** 2)), 0.7 * Math.exp(-((GR.along / wide) ** 2)));
+      const i = cy * cols + cx;
+      m[i] = max(m[i] * 0.75, GRID_PULL * line);
+    }
+  }
   for (let pass = 0; pass < 2; pass++) m = blurMap(m);
   gmap = m;
 }
@@ -487,14 +475,6 @@ function updatePeople() {
     }
   }
   people = now;
-}
-
-// the hall's bends and twists drift slowly, quicker while people move
-function updateWarp() {
-  warpT += (TURN_SPEED + mouseSpeed * TURN_MOVE) / 60;
-  warpX = warpT * 0.9 + 6 * noise(warpT * 0.1, 3);
-  warpY = warpT * 0.7 + 6 * noise(warpT * 0.1, 9);
-  warpTw = TWIST * (2 * noise(warpT * 0.15, 21) - 1) * 2;
 }
 
 // a second person walks in: the roots dissolve into spores and fly off,
@@ -734,7 +714,13 @@ function drawRoots() {
     const wi = min(24, round(w * 2));               // width in half pixels
     const near = (s0 + P.s) * 0.5 / zoom;           // 1 = at the screen, small = deep in the corridor
     const shade = near < 0.35 ? 0 : near < 0.7 ? 1 : 2; // far, middle, near
-    const key = shade * 100 + wi;
+    // on a grid line it lights up: that is how the grid shows
+    gridAt((segs[i] + segs[i + 3]) / 2, (segs[i + 1] + segs[i + 4]) / 2, (z0 + z1) / 2, roomScroll);
+    const lw = REVEAL_WIDTH * U;
+    let lit = max(Math.exp(-((GR.across / lw) ** 2)), Math.exp(-((GR.along / lw) ** 2)));
+    if (GR.even) lit = max(lit, roomCheck * REVEAL_CHECK);
+    const glow = min(4, round(lit * 4));            // 0 dim .. 4 on a line
+    const key = glow * 1000 + shade * 100 + wi;
 
     let path = paths.get(key);
     if (!path) { path = new Path2D(); paths.set(key, path); }
@@ -746,8 +732,9 @@ function drawRoots() {
   ctx.globalAlpha = rootAlpha;
   ctx.lineCap = 'round';
   for (const [key, path] of paths) {
-    const shade = floor(key / 100), wi = key % 100;
-    const g = [150, 205, 255][shade];   // far roots dimmer, near roots pure white
+    const glow = floor(key / 1000), shade = floor(key / 100) % 10, wi = key % 100;
+    // far roots dimmer, near roots pure white; between the grid lines dim
+    const g = round([150, 205, 255][shade] * lerp(REVEAL_DIM, 1, glow / 4));
     ctx.strokeStyle = `rgb(${g},${g},${g})`;
     ctx.lineWidth = max(0.4, wi / 2);
     ctx.stroke(path);
@@ -767,108 +754,40 @@ function drawRoots() {
 }
 
 // ─────────────────────────────────────────────
-// ROOM — an endless corridor with living walls
-// The cross-section is the poster's rectangle, cut into tiles. Rings of these
-// tiles run from just in front of the screen deep into the distance and flow
-// slowly toward the viewer. Every ring swells and narrows on its own, and the
-// swelling travels down the corridor like a slow breath.
+// ROOM — an endless corridor, never drawn. Its cross-section is the poster's
+// rectangle, cut into tiles; rings of tiles run deep into the distance and
+// flow slowly toward the viewer. Only the roots show where its lines are.
 // ─────────────────────────────────────────────
 
-function drawRoom() {
-  const ctx = drawingContext;
-  const step = ROOM_CELL * U;
-  const zNear = 260 * U, zFar = -ROOM_DEPTH * U;
-  const n = ceil((zNear - zFar) / step);          // rings
-  const RX = width / 2, RY = height / 2;
-  const nx = max(2, round((2 * RX) / step)), ny = max(2, round((2 * RY) / step));
-  const K = 2 * (nx + ny);                         // points around one ring
-
+function updateRoom() {
   // flow toward the viewer; movement speeds it up and wakes the checkerboard
   roomScroll += (ROOM_FLOW + mouseSpeed * ROOM_FLOW_MOVE) * U;
   roomCheck = lerp(roomCheck, constrain(mouseSpeed / ROOM_CHECK_WAKE, 0, 1), 0.04);
-  const k0 = floor(roomScroll / step);
-  const frac = roomScroll - k0 * step;
+}
 
-  const size = (n + 1) * K;
-  if (!roomX || roomX.length !== size) {
-    roomX = new Float32Array(size);
-    roomY = new Float32Array(size);
-    roomD = new Float32Array(n + 1);
+// how far a point on the walls is from the room's grid lines (into GR):
+// across = to the nearest line running down the corridor,
+// along = to the nearest ring (the rings flow toward you by `scroll`),
+// even = whether it lies on a checkerboard tile
+const GR = { across: 0, along: 0, even: false };
+function gridAt(x, y, z, scroll) {
+  const step = ROOM_CELL * U;
+  const RX = width / 2, RY = height / 2;
+  const ax = x / ROOT_INSET, ay = y / ROOT_INSET;
+  // on the floor/ceiling the lines run at fixed x, on the side walls at fixed y
+  let pos, cell;
+  if (abs(ay) / RY > abs(ax) / RX) {
+    cell = (2 * RX) / max(2, round((2 * RX) / step));
+    pos = ax + RX;
+  } else {
+    cell = (2 * RY) / max(2, round((2 * RY) / step));
+    pos = ay + RY;
   }
-
-  // project every wall point
-  const slow = breathPhase * 0.08;
-  for (let i = 0; i <= n; i++) {
-    const g = i + k0;                              // this ring's own number, it keeps it while flowing
-    const z = zNear - i * step + frac;
-    roomD[i] = constrain((zNear - z) / (zNear - zFar), 0, 1);
-    const wave = 0.5 + 0.5 * sin(slow - g * 0.3);  // swelling that travels down the corridor
-    for (let k = 0; k < K; k++) {
-      let x, y;
-      if (k < nx) { x = -RX + (2 * RX * k) / nx; y = -RY; }
-      else if (k < nx + ny) { x = RX; y = -RY + (2 * RY * (k - nx)) / ny; }
-      else if (k < 2 * nx + ny) { x = RX - (2 * RX * (k - nx - ny)) / nx; y = RY; }
-      else { x = -RX; y = RY - (2 * RY * (k - 2 * nx - ny)) / ny; }
-      // swell inward: a travelling wave times a lumpy noise, so no two rings match
-      const lump = noise(g * 0.13, k * 0.3, zSeed + slow * 0.2);
-      const sc = 1 - ROOM_SWELL * wave * (0.4 + 1.2 * lump);
-      project(x * sc, y * sc, z);
-      roomX[i * K + k] = P.x;
-      roomY[i * K + k] = P.y;
-    }
-  }
-
-  const band = (d) => min(ROOM_BANDS - 1, floor(d * ROOM_BANDS));
-  ctx.save();
-
-  // checkerboard tiles, only while the visitor moves
-  if (roomCheck > 0.01) {
-    const fills = [];
-    for (let b = 0; b < ROOM_BANDS; b++) fills.push(new Path2D());
-    for (let i = 0; i < n; i++) {
-      const path = fills[band(roomD[i])];
-      const a = i * K, c = (i + 1) * K;
-      for (let k = 0; k < K; k++) {
-        if (((i + k0 + k) & 1) !== 0) continue;
-        const k1 = (k + 1) % K;
-        path.moveTo(roomX[a + k], roomY[a + k]);
-        path.lineTo(roomX[a + k1], roomY[a + k1]);
-        path.lineTo(roomX[c + k1], roomY[c + k1]);
-        path.lineTo(roomX[c + k], roomY[c + k]);
-        path.closePath();
-      }
-    }
-    for (let b = 0; b < ROOM_BANDS; b++) {
-      const d = (b + 0.5) / ROOM_BANDS;
-      ctx.fillStyle = `rgba(255,255,255,${roomCheck * ROOM_CHECK_MAX * (1 - 0.6 * d)})`;
-      ctx.fill(fills[b]);
-    }
-  }
-
-  // grid lines: the rings and the lines running down the corridor
-  const lines = [];
-  for (let b = 0; b < ROOM_BANDS; b++) lines.push(new Path2D());
-  for (let i = 0; i <= n; i++) {
-    const path = lines[band(roomD[i])];
-    const a = i * K;
-    path.moveTo(roomX[a], roomY[a]);
-    for (let k = 1; k < K; k++) path.lineTo(roomX[a + k], roomY[a + k]);
-    path.closePath();
-    if (i < n) {
-      const c = (i + 1) * K;
-      for (let k = 0; k < K; k++) {
-        path.moveTo(roomX[a + k], roomY[a + k]);
-        path.lineTo(roomX[c + k], roomY[c + k]);
-      }
-    }
-  }
-  ctx.lineWidth = max(0.5, U);
-  for (let b = 0; b < ROOM_BANDS; b++) {
-    const d = (b + 0.5) / ROOM_BANDS;
-    ctx.strokeStyle = `rgba(255,255,255,${ROOM_LINES * Math.pow(1 - d, 1.2) + 0.04})`;
-    ctx.stroke(lines[b]);
-  }
-  ctx.restore();
+  const along = 260 * U - z + scroll;               // rings sit at whole steps of this
+  const off = (v, c) => abs((((v + c / 2) % c) + c) % c - c / 2);
+  GR.across = off(pos, cell);
+  GR.along = off(along, step);
+  GR.even = ((floor(pos / cell) + floor(along / step)) & 1) === 0;
 }
 
 // ─────────────────────────────────────────────
