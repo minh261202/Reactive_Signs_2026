@@ -529,7 +529,6 @@ function wake() {
 // height in front of you: the longer you stand, the thicker.
 function walkGrow() {
   if (sporing) return;
-  const someone = trackerOn();
   for (const p of people) {
     // walking
     const pace = constrain(p.speed / WALK_FULL, 0, 1);
@@ -539,8 +538,8 @@ function walkGrow() {
       wake();
     }
 
-    // standing still (with the mouse: only while it is not idle)
-    if (p.dwell < DWELL_START || (isIdle && !someone)) continue;
+    // standing still (a resting mouse counts too, however long it rests)
+    if (p.dwell < DWELL_START) continue;
     const held = p.dwell - DWELL_START;
     const sx = p.ax, sy = EYE_Y * height;
     // a soft ring that grows while roots sprout, so the visitor sees it working
