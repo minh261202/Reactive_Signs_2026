@@ -17,4 +17,7 @@ window.teams = [
   { folder: "Team12", label: "Team 12" },
   { folder: "Team13", label: "Team 13" },
   { folder: "Team14", label: "Team 14" },
+  { folder: "Team15", label: "Team 15" },
+  { folder: "Team16", label: "Team 16" },
+  { folder: "Team17", label: "Team 17" },
 ];
