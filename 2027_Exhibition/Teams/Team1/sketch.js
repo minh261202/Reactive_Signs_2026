@@ -1,1893 +1,874 @@
-
-// REACTIVE SIGNS 2026
-// INTERDEPENDENCE
-// ERROR & CORRECTION
-//
-// Forward propagation
-// Error detection
-// Backpropagation
-// Geometrical memory
-// Continuous transformation
-
-// =========================================
-// VISUAL SETTINGS
-// =========================================
-
-// Inverted: white on black.
-
-var BACKGROUND_COLOR = 0;
-var FOREGROUND_COLOR = 255;
-
-var FILL_WIDTH = 0.985;
-var FILL_HEIGHT = 0.985;
-
-var LAYER_COUNT = 5;
-var NODES_PER_LAYER = 6;
-
-// One single line between the points.
-var STRING_WEIGHT = 0.0022;
-
-var CIRCLE_SIZE = 0.019;
-var CIRCLE_STROKE = 0.0022;
-
-// Number of points per line (more = smoother)
-var PATH_RESOLUTION = 600;
-
-// Rounds off every sharp corner and tip.
-// Radius in path points: 0 = off, 8 = clean,
-// 14 = very soft.
-var EDGE_SMOOTHING = 8;
-
-// A very soft halo around the lines.
-// 0 = off, 0.1 = subtle.
-var GLOW_STRENGTH = 0.1;
-var GLOW_WIDTH = 5.0;
-
-// Thin connections between the circles of
-// neighbouring layers.
-
-var CROSS_CONNECTIONS = true;
-var CONNECTION_COUNT = 2;
-var CONNECTION_WEIGHT = 0.0014;
-
-// =========================================
-// PERSON / CAMERA INTERACTION
-// =========================================
-
-// All positions are normalised (0 - 1 across the
-// tracked area), speeds are per second.
-
-// Which shape the sketch starts in.
-
-var START_SHAPE = 0;
-
-// Movement slower than this counts as standing
-// still. Raise it if camera jitter makes the
-// drawing twitch, lower it if slow movement is
-// not noticed.
-
-var MOVE_THRESHOLD = 0.08;
-
-// Smoothing of the tracked position before the
-// speed is measured (larger = calmer, but later).
-
-var TRACK_SMOOTHING = 4.0;
-
-// How far a person has to travel in one go to
-// trigger ONE transformation (0.2 = a fifth of
-// the tracked area). Right / down = next shape,
-// left / up = previous shape.
-
-var GESTURE_DISTANCE = 0.17;
-
-// After a transformation nothing new can start
-// until at least this many seconds have passed ...
-
-var STEP_COOLDOWN = 2.2;
-
-// ... AND the person has been still for this
-// long. So walking from left to right transforms
-// the shape exactly once.
-
-var STILL_TIME = 0.5;
-
-// Standing still this long forgets a movement
-// that was too short to trigger anything.
-
-var GESTURE_RESET = 0.5;
-
-// How quickly the circles start to travel when
-// someone moves, and how softly they come to rest
-// when the person stops (larger = faster).
-
-var ACTIVITY_RISE = 3.5;
-var ACTIVITY_FALL = 2.4;
-
-// =========================================
-// MOVEMENT SETTINGS
-// =========================================
-
-// Speed of the circles travelling on the lines
-// (only while someone is moving).
-
-var FLOW_SPEED = 0.018;
-
-// Smoothing of the position that feeds the
-// neural network.
-
-var INPUT_SMOOTHING = 1.2;
-
-// The 17 base shapes. Every movement of a person
-// moves on to a new shape (shuffled order, no
-// repeats until all have been shown):
-//
-// 0  Wave planes (horizontal stack)
-// 1  Loose spiral (asymmetrical)
-// 2  Concentric rings
-// 3  Tall tangent ellipses
-// 4  Soft flower (five petals)
-// 5  Stacked discs
-// 6  Trefoil knot
-// 7  Lens fan (arcs from one point)
-// 8  Figure eight
-// 9  Raindrops (asymmetrical)
-// 10 Lissajous weave
-// 11 Hourglass (asymmetrical)
-// 12 Concentric squares
-// 13 Twisting ribbon
-// 14 Tangent circles (asymmetrical)
-// 15 Swoosh (asymmetrical)
-// 16 Amoeba blobs (organic)
-
-var SHAPE_COUNT = 17;
-
-// Transformation timing (seconds, larger = slower)
-
-// How long the first layer needs to arrive.
-
-var SHAPE_SMOOTH_TIME = 1.6;
-
-// How long every following layer needs to
-// follow the layer before it (creates a ripple).
-
-var LAYER_SMOOTH_TIME = 0.5;
-
-// Layers swirl slightly around the centre
-// while they change shape (radians).
-
-var TRANSITION_TWIST = 0.4;
-
-// How calmly the drawing grows or shrinks to
-// fill the frame (larger = faster).
-
-var SCALE_SMOOTHING = 2.0;
-
-// Learning only adds a very slight tension.
-// 0 = perfectly clean shapes.
-
-var ERROR_DEFORMATION = 0.12;
-
-// =========================================
-// INDIVIDUAL NODE MOTION
-// =========================================
-
-// Every circle drifts forwards and backwards along
-// its line on its own slow rhythm (fraction of the
-// whole ring; one node spacing = 1 / NODES_PER_LAYER).
-// Only active while someone moves.
-var NODE_DRIFT = 0.04;
-
-// One slow wave travels through all layers and
-// nodes, so the circles still act as one system.
-var SYSTEM_WAVE = 0.02;
-
-// Subtle individual breathing of the circle size.
-var NODE_PULSE = 0.16;
-
-// Speed of the individual drift, the shared wave
-// and the breathing (1 = as before).
-var NODE_SPEED = 1.4;
-
-// =========================================
-// LEARNING SETTINGS
-// =========================================
-
-var LEARNING_RATE = 0.35;
-
-var TRAINING_STEPS = 3;
-
-var TARGET_GAIN = 0.85;
-
-var WEIGHT_LIMIT = 2.5;
-
-var GEOMETRY_SMOOTHING = 1.0;
-
-// =========================================
-// GLOBAL VARIABLES
-// =========================================
-
-var bpTAU = Math.PI * 2;
-
-// Motion clock: only advances while a person moves.
-var bpTime = 0;
-var bpTravel = 0;
-
-var bpLastTime = 0;
-var bpDt = 0;
-
-var bpTarget = 0;
-var bpInput = 0;
-
-// Stays at the centre until the mouse has moved.
-
-var bpMouseSeen = false;
-
-// Tracked person.
-
-var bpTrackX = 0.5;
-var bpTrackY = 0.5;
-var bpTrackValid = false;
-
-// 0 = everything rests, 1 = a person is moving.
-
-var bpActivity = 0;
-
-// One gesture = one transformation.
-
-var bpGestureX = 0;
-var bpGestureY = 0;
-var bpStillTimer = 0;
-var bpSinceStep = 999;
-var bpStepLocked = false;
-
-// Current target shape (counts up and down,
-// the geometry wraps around).
-
-var bpShapeTarget = 0;
-
-// Endless order of shapes (shuffled, no repeats
-// until all 14 have been shown once).
-
-var bpSequence = [];
-
-var bpWeights = [];
-var bpBiases = [];
-
-var bpActivations = [];
-var bpGradients = [];
-
-var bpVisualWeights = [];
-var bpVisualErrors = [];
-
-var bpStates = [];
-var bpVelocities = [];
-
-var bpPaths = [];
-var bpNodes = [];
-
-var bpNodeSeeds = [];
-
-// Smoothed scale that fits the drawing to the frame.
-
-var bpScaleX = 0;
-var bpScaleY = 0;
-
-var bpLoss = 0;
-
-var bpReady = false;
-
-// =========================================
-// SETUP
-// =========================================
-
-function setup() {
-
-  if (typeof createPosterCanvas === "function") {
-
-    createPosterCanvas();
-
-  } else {
-
-    createCanvas(windowWidth, windowHeight);
-
-  }
-
-  bpLastTime = millis();
-
+// MYCELIUM ROOM — black & white, the mycelium inside an endless living room
+// Room:   (after the screen recording in this folder) a corridor of nested
+//         frames running deep into a vanishing point. The room itself is
+//         never drawn: its grid of tiles only shows where roots lie on it.
+//         Roots on a grid line light up, roots between the lines stay dim, so
+//         the grid is revealed by the roots, more clearly the more they grow.
+//         The grid flows toward you (faster the more you move), so its rings
+//         of light travel through the roots; while you move, roots on every
+//         other tile brighten too, a checkerboard. Left/right and up/down turn
+//         the camera, so the vanishing point swings across the screen.
+// (Based on Team 2's "Mycelium 3D"; the earlier Team 12 sketch is in
+//  "sketch before room.js".)
+// Roots:  3D mycelium growing along the walls of the room, from right next to
+//         you deep down the corridor, and drawn to the grid's lines
+//         (redrawn in perspective every frame). A hidden growth map steers
+//         it: freshly generated lightning bolts (new ones every restart), or
+//         the photo images/mycelium-map.jpg (see MAP_SOURCE). Strands seek the
+//         bright parts of the map and die off in its dark parts. Thin ends grow
+//         feathery side shoots (motion idea from " -4.gif").
+// Motion trails: the faster the visitor moves, the longer everything smears,
+// white fading into black (motion idea from " -2.gif").
+// Life cycle: after a while (LIFE_TIME) the roots dissolve into spores that
+// swirl off down the hall into the distance; then it all grows again from the start.
+// People: the RealSense hangs above the room, so it sees where you are along
+// the screen and how close you stand. While the tracker is running, only the
+// people it sees count (nobody there = nobody); the mouse is used only when
+// no tracker is connected.
+//   walking by     -> roots sprout and race along the wall strip in front of you,
+//                     more the faster and closer you walk
+//   standing still -> thick roots sprout at eye height in front of you
+//   left / right   -> the room turns;  coming close -> it tilts and zooms in
+//   up / down      -> toward the top the room stretches deeper, toward the
+//                     bottom it gets shallower
+//   a second person comes in -> the roots dissolve into spores and it starts again
+// When nobody moves for a while, the camera drifts slowly by itself.
+// Click to plant new mycelium.   Keys:  R = restart   S = save PNG
+
+// ── settings ──
+const BREATH_BASE = 0.2;    // calm breathing speed
+const BREATH_MOUSE = 0.004;  // how much movement speeds up the breathing
+const CAM_YAW = 0.32;        // how far the camera turns left/right (radians)
+const CAM_PITCH = 0.2;       // how far the camera turns up/down (radians)
+const FOCAL = 900;           // camera lens: smaller = stronger perspective
+const ZOOM_TOP = 1.35;       // zoom when the visitor is at the top (zoomed in)
+const ZOOM_BOTTOM = 0.95;    // zoom when the visitor is at the bottom (zoomed out)
+const DEPTH_TOP = 2.2;       // how much deeper the room looks with the cursor at the top
+const DEPTH_BOTTOM = 0.45;   // how shallow it looks with the cursor at the bottom (1 = normal)
+const CAM_BREATH_RATE = 0.035; // breaths of the camera (phase per frame at full movement)
+const CAM_BREATH_DOLLY = 70; // how far the camera moves in and out with each breath
+const CAM_BREATH_SWAY = 0.035; // how much the camera sways and nods (radians)
+const CAM_BREATH_ROLL = 0.025; // how much the camera rolls (radians)
+const CAM_BREATH_WAKE = 6;   // movement speed at which the camera breathes fully
+const GROW_SPEED = 0.1;      // 0..1, how fast the mycelium grows on its own
+const MAX_TIPS = 500;        // max growing mycelium tips at once
+const MAP_STEER = 0.9;       // how strongly strands follow the hidden photo
+const FEATHER = 0.18;        // chance per step that a thin end grows a feather shoot
+const ROOT_INSET = 0.96;     // how close the roots lie to the walls (1 = on the wall, smaller = further in)
+const ROOT_BREATH = 14;      // how far the roots rise and sink with the breath
+const MAX_SEGS = 40000;      // max root segments (keeps drawing fast)
+const TRAIL_CALM = 255;      // background alpha when calm (255 = no trails)
+const TRAIL_FAST = 150;      // background alpha when moving fast (lower = longer trails)
+const BG = [0, 0, 0];        // black: white trails fade into it
+const IDLE_AFTER = 12000;    // ms without movement before the camera drifts by itself
+const DWELL_START = 700;     // ms a person must stand still before roots sprout in front of them
+const DWELL_RADIUS = 25;     // how still a person must be (pixels) to count as standing
+const DWELL_MAX_W = 12;      // thickest root a long rest can grow
+const IDLE_DRIFT = 0.75;     // how far the idle camera wanders (0..1)
+const MAP_SOURCE = 'photo'; // growth map: 'photo' (images/mycelium-map.jpg) or 'lightning'
+const BOLTS = 3;             // lightning bolts in the growth map
+// life cycle: the roots grow, turn into spores that fly off down the hall, then it all starts again
+const LIFE_TIME = 90;        // seconds the roots grow before they turn into spores
+const ROOT_DISSOLVE = 2.5;   // seconds the roots take to dissolve into spores
+const SPORE_COUNT = 1800;    // how many spores the roots break into
+const SPORE_TIME = 9;        // seconds the spores fly before everything starts again
+const SPORE_PULL = 0.35;     // how hard the hall pulls the spores into the distance
+const SPORE_SIZE = 2.2;      // size of a spore up close (px)
+// a second person
+const SECOND_HOLD = 600;     // ms a second person must be there before the roots are cleared
+const SECOND_REARM = 2000;   // ms with fewer than two people before it can happen again
+// people (RealSense above the room; without it the mouse is one person)
+const NEAR_IS_TOP = true;    // the camera's top edge is the side next to the screen (false = bottom edge)
+const FLIP_X = false;        // extra left/right mirror; the tracker already flips its image, so leave off
+const FLIP_Y = false;        // extra near/far mirror; same
+const WALK_COLUMN = 90;      // half width (px) of the strip in front of a person where roots grow
+const WALK_SPROUT = 0.6;     // new shoots per frame a person sprouts when walking at full speed
+const WALK_FULL = 10;        // walking speed (px per frame) that counts as full speed
+const EYE_Y = 0.35;          // where a standing person's roots sprout (part of the height from the top)
+// room
+const ROOM_DEPTH = 10000;    // how far the corridor runs into the distance
+const ROOM_CELL = 80;        // size of one wall tile
+const ROOM_FLOW = 0.6;       // how fast the walls flow toward you when calm
+const ROOM_FLOW_MOVE = 0.25; // extra flow for every bit of movement
+const ROOM_CHECK_WAKE = 25;  // movement speed at which the checkerboard is fully there
+// the grid, revealed only by the roots
+const REVEAL_WIDTH = 7;      // how wide a grid line is: roots this close (px) light up
+const REVEAL_DIM = 0.22;     // brightness of roots between the lines (1 = no difference)
+const REVEAL_CHECK = 0.35;   // how much roots on the checkerboard tiles brighten while you move
+const GRID_PULL = 0.85;      // how strongly roots are drawn to grow along the grid lines
+
+// ── state ──
+let mapImg;                  // hidden growth map
+let gmap;                    // its brightness per grid cell, 0..1
+let breathPhase = 0;
+let mouseSpeed = 0;
+let px = 0, py = 0;          // smoothed viewer direction (-1 .. 1)
+let lastMove = 0;            // time of the visitor's last movement
+let idleBlend = 0;           // 0 = visitor steers the camera, 1 = camera drifts alone
+let isIdle = false;
+let people = [];             // everyone the camera sees: x, closeness, speed, how long standing
+let crowdSince = 0;          // when a second person came in (ms), 0 = fewer than two
+let loneSince = 0;           // when it went back to fewer than two (ms)
+let crowdArmed = true;       // false after a clear, until people have been alone a while
+let U = 1;                   // world unit, scales with the canvas
+let zoom = 1;                // current camera zoom (follows the visitor's height)
+let depth = 1;               // how stretched the room's depth is (follows the visitor's height)
+let cosY = 1, sinY = 0, cosP = 1, sinP = 0, cosR = 1, sinR = 0;
+let camPhase = 0;            // the camera's own breath, only advances while the visitor moves
+let camLife = 0;             // 0..1, how strongly the camera breathes right now
+let dolly = 0;              // camera moved toward the scene by this much
+const P = { x: 0, y: 0, s: 1 }; // result of project()
+let sheet;                   // screen transform of the depth z = 0 (to map the mouse onto the roots)
+
+let bw = 0, bh = 0;          // size of the growth area (screen plus a border)
+const M = 90;                // extra border, so turning the camera never shows an edge
+let segs = new Float32Array(MAX_SEGS * 7); // root segments in 3D: x0 y0 z0 x1 y1 z1 width
+let segCount = 0;
+let rootAlpha = 1;           // fades the roots out before a restart
+const CELL = 5;
+let grid, cols, rows;
+let tips = [];
+let anchors = [];            // points along grown strands, new shoots sprout from here
+let totalSteps = 0;
+let nextId = 1;
+let idleFrames = 0;
+let lifeStart = 0;           // when the current roots started growing (ms)
+let sporing = false;         // true while the roots fly off as spores
+let sporeStart = 0;          // when the spores were released (ms)
+let spores = [];
+let startFrame = 0;
+let roomScroll = 0;          // how far the room has flowed toward the viewer
+let roomCheck = 0;           // 0 = grid only, 1 = full checkerboard
+
+
+async function setup() {
+  createPosterCanvas();
+  if (MAP_SOURCE === 'photo') mapImg = await loadImage('images/mycelium-map.jpg');
+  build();
 }
 
-// =========================================
-// MAIN LOOP
-// =========================================
-
-function draw() {
-
-  background(BACKGROUND_COLOR);
-
-  if (width < 1 || height < 1) return;
-
-  if (!bpReady) {
-
-    // Take over the current position at once.
-
-    bpInteraction(1000);
-
-    bpInitialize();
-
-    bpReady = true;
-
-  }
-
-  var now = millis();
-
-  var dt = Math.min(
-    0.05,
-    Math.max(0, (now - bpLastTime) / 1000)
-  );
-
-  bpLastTime = now;
-  bpDt = dt;
-
-  // 01 — Detect viewer movement.
-
-  bpInteraction(dt);
-
-  // The motion clock only runs while someone moves.
-  // When nobody moves, everything rests.
-
-  bpTime += dt * bpActivity * NODE_SPEED;
-  bpTravel += dt * FLOW_SPEED * bpActivity;
-
-  // 02 — Forward and backward propagation.
-
-  for (var i = 0; i < TRAINING_STEPS; i++) {
-
-    bpForward();
-
-    bpBackward(dt * bpActivity / TRAINING_STEPS);
-
-  }
-
-  // 03 — Translate learning into geometry.
-
-  bpUpdateGeometry(dt);
-
-  // 04 — Construct the visual network.
-
-  bpGeneratePaths();
-
-  bpGenerateNodes();
-
-  // 05 — Draw the network.
-
-  strokeJoin(ROUND);
-  strokeCap(ROUND);
-
-  bpDrawStrings();
-
-  if (CROSS_CONNECTIONS) {
-
-    bpDrawConnections();
-
-  }
-
-  bpDrawCircles();
-
+function build() {
+  U = height / 1200;
+  noiseSeed(floor(random(100000)));
+  updateCamera();
+  startMycelium();
+  background(...BG);
 }
-
-// =========================================
-// INITIALIZE THE NEURAL NETWORK
-// =========================================
-
-function bpInitialize() {
-
-  bpWeights = [];
-  bpBiases = [];
-
-  bpVisualWeights = [];
-  bpVisualErrors = [];
-
-  bpGradients = [];
-  bpStates = [];
-  bpVelocities = [];
-
-  bpNodeSeeds = [];
-
-  for (var j = 0; j < LAYER_COUNT; j++) {
-
-    bpWeights.push(0.92);
-
-    bpBiases.push(0);
-
-    bpGradients.push(0);
-
-    bpVisualWeights.push(0.92);
-
-    bpVisualErrors.push(0);
-
-    // Every layer starts in the current shape.
-
-    bpStates.push(bpShapeTarget);
-
-    bpVelocities.push(0);
-
-    // Every node gets its own rhythm.
-
-    var seeds = [];
-
-    for (var i = 0; i < NODES_PER_LAYER; i++) {
-
-      seeds.push({
-
-        w1: 0.12 + Math.random() * 0.26,
-        w2: 0.30 + Math.random() * 0.40,
-        p: Math.random() * bpTAU,
-        a: NODE_DRIFT * (0.5 + Math.random() * 0.5)
-
-      });
-
-    }
-
-    bpNodeSeeds.push(seeds);
-
-  }
-
-}
-
-// =========================================
-// FULLSCREEN RESIZING
-// =========================================
 
 function windowResized() {
-
-  if (typeof createPosterCanvas !== "function") {
-
-    resizeCanvas(windowWidth, windowHeight);
-
-  }
-
+  resizeCanvas(...posterCanvasSize());
+  if (gmap) build();
 }
-
-// =========================================
-// DETECT VIEWER MOVEMENT
-// =========================================
-
-function bpInteraction(dt) {
-
-  var x = 0.5;
-  var y = 0.5;
-
-  var valid = false;
-
-  // p5 reports 0, 0 until the mouse has moved.
-
-  if (mouseX !== 0 || mouseY !== 0) {
-
-    bpMouseSeen = true;
-
-  }
-
-  if (bpMouseSeen) {
-
-    x = mouseX / width;
-    y = mouseY / height;
-
-    valid = true;
-
-  }
-
-  // Poster / camera tracking.
-
-  if (
-    typeof poster !== "undefined" &&
-    poster &&
-    poster.posNormal
-  ) {
-
-    if (
-      Number.isFinite(poster.posNormal.x) &&
-      Number.isFinite(poster.posNormal.y)
-    ) {
-
-      x = poster.posNormal.x;
-      y = poster.posNormal.y;
-
-      valid = true;
-
-    }
-
-  }
-
-  if (!valid || !Number.isFinite(x) || !Number.isFinite(y)) {
-
-    // Nobody to follow: rest.
-
-    bpTrackValid = false;
-
-    bpUpdateGesture(0, 0, 0, dt);
-
-    return;
-
-  }
-
-  x = bpClamp(x, 0, 1);
-  y = bpClamp(y, 0, 1);
-
-  // First reading after nobody was there:
-  // no fake movement.
-
-  if (!bpTrackValid) {
-
-    bpTrackX = x;
-    bpTrackY = y;
-
-    bpTarget = x * 2 - 1;
-
-    bpTrackValid = true;
-
-  }
-
-  // Smoothed track, used to measure the movement.
-
-  var trackBlend =
-    1 - Math.exp(-dt * TRACK_SMOOTHING);
-
-  var dx = (x - bpTrackX) * trackBlend;
-  var dy = (y - bpTrackY) * trackBlend;
-
-  bpTrackX += dx;
-  bpTrackY += dy;
-
-  var speed =
-    Math.hypot(dx, dy) / Math.max(0.0001, dt);
-
-  bpUpdateGesture(speed, dx, dy, dt);
-
-  // Smooth the incoming information
-  // for the neural network.
-
-  bpTarget = bpTrackX * 2 - 1;
-
-  var blend =
-    1 - Math.exp(-dt * INPUT_SMOOTHING);
-
-  bpInput +=
-    (bpTarget - bpInput) * blend;
-
-}
-
-// =========================================
-// ONE GESTURE = ONE TRANSFORMATION
-// =========================================
-
-function bpUpdateGesture(speed, dx, dy, dt) {
-
-  var moving = speed > MOVE_THRESHOLD;
-
-  // Activity: rises quickly, falls softly.
-  // At zero the whole drawing rests.
-
-  var rate = moving ? ACTIVITY_RISE : ACTIVITY_FALL;
-
-  bpActivity +=
-    ((moving ? 1 : 0) - bpActivity) *
-    (1 - Math.exp(-dt * rate));
-
-  if (!moving && bpActivity < 0.01) {
-
-    bpActivity = 0;
-
-  }
-
-  bpSinceStep += dt;
-
-  if (moving) {
-
-    bpStillTimer = 0;
-
-    if (!bpStepLocked) {
-
-      bpGestureX += dx;
-      bpGestureY += dy;
-
-      var ax = Math.abs(bpGestureX);
-      var ay = Math.abs(bpGestureY);
-
-      if (Math.max(ax, ay) > GESTURE_DISTANCE) {
-
-        // The one and only transformation.
-        // Every movement, in any direction, always
-        // moves on to a NEW shape (never back to one
-        // that was just shown).
-
-        bpShapeTarget += 1;
-
-        bpStepLocked = true;
-
-        bpSinceStep = 0;
-
-        bpGestureX = 0;
-        bpGestureY = 0;
-
-      }
-
-    }
-
-  } else {
-
-    bpStillTimer += dt;
-
-    if (bpStillTimer > GESTURE_RESET) {
-
-      bpGestureX = 0;
-      bpGestureY = 0;
-
-    }
-
-    // Ready for the next transformation only after
-    // the cooldown and a moment of stillness.
-
-    if (
-
-      bpStepLocked &&
-      bpSinceStep >= STEP_COOLDOWN &&
-      bpStillTimer >= STILL_TIME
-
-    ) {
-
-      bpStepLocked = false;
-
-    }
-
-  }
-
-}
-
-// =========================================
-// FORWARD PROPAGATION
-// =========================================
-
-function bpForward() {
-
-  bpActivations = [bpInput];
-
-  for (var j = 0; j < LAYER_COUNT; j++) {
-
-    var z =
-      bpActivations[j] * bpWeights[j] +
-      bpBiases[j];
-
-    var activation = Math.tanh(z);
-
-    bpActivations.push(activation);
-
-  }
-
-  // Compare the output with the desired output.
-
-  var output = bpActivations[LAYER_COUNT];
-
-  var desired = bpInput * TARGET_GAIN;
-
-  var error = output - desired;
-
-  // Mean squared error for one output.
-
-  bpLoss = 0.5 * error * error;
-
-}
-
-// =========================================
-// BACKPROPAGATION
-// =========================================
-
-function bpBackward(dt) {
-
-  var output = bpActivations[LAYER_COUNT];
-
-  var desired = bpInput * TARGET_GAIN;
-
-  // Derivative of the loss.
-
-  var delta = output - desired;
-
-  // Propagate the error backwards.
-
-  for (var j = LAYER_COUNT - 1; j >= 0; j--) {
-
-    var activation = bpActivations[j + 1];
-
-    // Derivative of tanh.
-
-    delta *= 1 - activation * activation;
-
-    // Gradients for weight and bias.
-
-    var weightGradient =
-      delta * bpActivations[j];
-
-    var biasGradient = delta;
-
-    bpGradients[j] = delta;
-
-    // Use the original weight for propagation.
-
-    var oldWeight = bpWeights[j];
-
-    // Gradient descent.
-
-    bpWeights[j] -=
-      LEARNING_RATE * weightGradient * dt;
-
-    bpBiases[j] -=
-      LEARNING_RATE * biasGradient * dt;
-
-    bpWeights[j] = bpClamp(
-      bpWeights[j],
-      -WEIGHT_LIMIT,
-      WEIGHT_LIMIT
-    );
-
-    bpBiases[j] = bpClamp(
-      bpBiases[j],
-      -WEIGHT_LIMIT,
-      WEIGHT_LIMIT
-    );
-
-    delta *= oldWeight;
-
-  }
-
-}
-
-// =========================================
-// GEOMETRICAL MEMORY
-// =========================================
-
-// Critically damped spring: accelerates gently,
-// glides, and settles without overshooting.
-
-function bpSmoothDamp(j, target, smoothTime, dt) {
-
-  if (dt <= 0) return bpStates[j];
-
-  var omega = 2 / Math.max(0.0001, smoothTime);
-
-  var x = omega * dt;
-
-  var decay =
-    1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
-
-  var change = bpStates[j] - target;
-
-  var temp = (bpVelocities[j] + omega * change) * dt;
-
-  bpVelocities[j] =
-    (bpVelocities[j] - omega * temp) * decay;
-
-  return target + (change + temp) * decay;
-
-}
-
-function bpUpdateGeometry(dt) {
-
-  // The tension of learning only changes while
-  // someone moves.
-
-  var blend =
-    1 - Math.exp(-dt * bpActivity * GEOMETRY_SMOOTHING);
-
-  // The first layer glides towards the current
-  // target shape. Every other layer follows the
-  // layer before it, which makes the
-  // transformation ripple through the stack.
-
-  bpStates[0] = bpSmoothDamp(
-    0,
-    bpShapeTarget,
-    SHAPE_SMOOTH_TIME,
-    dt
-  );
-
-  for (var j = 1; j < LAYER_COUNT; j++) {
-
-    bpStates[j] = bpSmoothDamp(
-      j,
-      bpStates[j - 1],
-      LAYER_SMOOTH_TIME,
-      dt
-    );
-
-  }
-
-  // The actual neural network parameters
-  // determine a very slight deformation.
-
-  for (var j = 0; j < LAYER_COUNT; j++) {
-
-    bpVisualWeights[j] +=
-      (bpWeights[j] - bpVisualWeights[j]) *
-      blend;
-
-    bpVisualErrors[j] +=
-      (bpGradients[j] - bpVisualErrors[j]) *
-      blend;
-
-  }
-
-}
-
-// =========================================
-// GEOMETRICAL CONFIGURATIONS (17)
-// =========================================
-
-function bpGeometry(k, t, j) {
-
-  var v = j / Math.max(1, LAYER_COUNT - 1);
-
-  var q = v * 2 - 1;
-
-  var c = Math.cos(t);
-  var s = Math.sin(t);
-
-  var x = 0;
-  var y = 0;
-
-  // 00 — WAVE PLANES
-  // Horizontal planes carrying a standing wave,
-  // each one shifted in phase.
-
-  if (k === 0) {
-
-    x = 0.46 * c;
-
-    y = q * 0.36 +
-      0.07 * Math.sin(3 * t + q * 2.2);
-
-  }
-
-  // 01 — LOOSE SPIRAL
-  // Wide ellipses that lean, shrink and slide
-  // downwards, like one long ribbon winding
-  // down. Asymmetrical.
-
-  else if (k === 1) {
-
-    var szA = 1 - 0.52 * v;
-
-    var tiltA = -0.40 + 0.16 * v;
-
-    var exA = 0.46 * szA * c;
-    var eyA = 0.20 * szA * s;
-
-    x = exA * Math.cos(tiltA) -
-      eyA * Math.sin(tiltA) +
-      0.08 * q;
-
-    y = exA * Math.sin(tiltA) +
-      eyA * Math.cos(tiltA) +
-      0.30 * q;
-
-  }
-
-  // 02 — CONCENTRIC RINGS
-  // Circles nested around one common centre.
-  // Symmetrical.
-
-  else if (k === 2) {
-
-    var rr = 0.14 + 0.86 * v;
-
-    x = 0.46 * rr * c;
-
-    y = 0.46 * rr * s;
-
-  }
-
-  // 03 — TALL TANGENT ELLIPSES
-  // Tall ellipses of different widths on the left
-  // and right that all touch in the middle line.
-
-  else if (k === 3) {
-
-    var side = j % 2 === 0 ? 1 : -1;
-
-    var wd3 = 0.10 +
-      0.20 * Math.abs(Math.sin(j * 1.9 + 0.5));
-
-    var ht3 = 0.46 * (0.86 + 0.14 * Math.cos(j * 2.1));
-
-    x = side * wd3 * (1 + c);
-
-    y = ht3 * s;
-
-  }
-
-  // 04 — SOFT FLOWER
-  // Five rounded petals. Every layer is turned
-  // a little, so the petals interlock.
-
-  else if (k === 4) {
-
-    var fr = (0.50 + 0.50 * v) *
-      (1 + 0.20 * Math.cos(5 * t + j * 0.63));
-
-    x = 0.40 * fr * c;
-
-    y = 0.40 * fr * s;
-
-  }
-
-  // 05 — STACKED DISCS
-  // Wide flat discs lying above each other,
-  // thin at the top and thicker towards the bottom.
-
-  else if (k === 5) {
-
-    x = 0.46 * (0.80 + 0.20 * v) * c;
-
-    y = q * 0.30 + (0.045 + 0.115 * v) * s;
-
-  }
-
-  // 06 — TREFOIL KNOT
-  // A looping knot with an inner loop. Every layer
-  // is turned slightly, so the knots weave together.
-
-  else if (k === 6) {
-
-    var kx = (s + 2 * Math.sin(2 * t)) / 3;
-
-    var ky = (c - 2 * Math.cos(2 * t)) / 3;
-
-    var ksz = 0.55 + 0.45 * v;
-
-    var kang = (j - 2) * 0.42;
-
-    x = 0.42 * ksz *
-      (kx * Math.cos(kang) - ky * Math.sin(kang));
-
-    y = 0.42 * ksz *
-      (kx * Math.sin(kang) + ky * Math.cos(kang));
-
-  }
-
-  // 07 — LENS FAN
-  // Slim curved leaves that all start in one point
-  // on the left and meet again on the right, arching
-  // up and down like a fan of arcs.
-
-  else if (k === 7) {
-
-    var thick = 0.07 + 0.05 * (1 - Math.abs(q));
-
-    x = -0.46 * c;
-
-    y = thick * s + 0.40 * q * s * s;
-
-  }
-
-  // 08 — FIGURE EIGHT
-  // Lemniscates, nested.
-
-  else if (k === 8) {
-
-    x = 0.46 * s;
-
-    y = (0.10 + 0.14 * v) * Math.sin(2 * t);
-
-  }
-
-  // 09 — RAINDROPS
-  // Nested drops that share one round bottom
-  // and rise to different heights. Asymmetrical.
-
-  else if (k === 9) {
-
-    var sz2 = 0.35 + 0.65 * v;
-
-    x = 0.30 * sz2 * s * (0.55 - 0.45 * c) +
-      q * 0.04;
-
-    y = -0.46 * sz2 * c +
-      0.46 * (1 - sz2);
-
-  }
-
-  // 10 — LISSAJOUS WEAVE
-  // Phase-shifted resonance: the lines weave
-  // through each other in a knot.
-
-  else if (k === 10) {
-
-    x = 0.46 * Math.sin(2 * t + q * 0.7);
-
-    y = 0.46 * Math.sin(3 * t);
-
-  }
-
-  // 11 — HOURGLASS
-  // Round lobes that cross each other in a soft X:
-  // a big lobe on top, a narrow one below.
-  // Asymmetrical.
-
-  else if (k === 11) {
-
-    var hw = 0.15 + 0.20 * v;
-
-    var hh = 0.46 * (0.78 + 0.22 * v);
-
-    // The top lobe is wide, the bottom lobe slim.
-
-    var lobe = 1 - 0.48 * c;
-
-    x = hw * lobe * Math.sin(2 * t);
-
-    y = hh * c;
-
-  }
-
-  // 12 — CONCENTRIC SQUARES
-  // Rounded squares that alternate with diamonds.
-
-  else if (k === 12) {
-
-    var sx =
-      Math.sign(c) * Math.pow(Math.abs(c), 0.55);
-
-    var sy =
-      Math.sign(s) * Math.pow(Math.abs(s), 0.55);
-
-    var turned = j % 2 === 1;
-
-    var rot = turned ? Math.PI / 4 : 0;
-
-    var size = 0.50 * (0.25 + 0.75 * v) *
-      (turned ? 0.74 : 1);
-
-    x = size *
-      (sx * Math.cos(rot) - sy * Math.sin(rot));
-
-    y = size *
-      (sx * Math.sin(rot) + sy * Math.cos(rot));
-
-  }
-
-  // 13 — TWISTING RIBBON
-  // Rings that seem to turn around a vertical
-  // axis: wide, narrow, wide again.
-
-  else if (k === 13) {
-
-    var turn = v * Math.PI * 1.4;
-
-    var wd = 0.12 + 0.34 * Math.abs(Math.cos(turn));
-
-    x = wd * c + 0.14 * Math.sin(turn);
-
-    y = 0.15 * s * (0.8 + 0.2 * Math.sin(turn)) +
-      q * 0.28;
-
-  }
-
-  // 14 — TANGENT CIRCLES
-  // Nested circles that all touch in one point
-  // on the right. Clearly asymmetrical.
-
-  else if (k === 14) {
-
-    var w = 0.12 + 0.88 * v;
-
-    x = 0.46 - 0.46 * w * (1 - c);
-
-    y = 0.46 * w * s;
-
-  }
-
-  // 15 — SWOOSH
-  // Slim ellipses that lean upwards and share
-  // their left end, each one reaching a bit
-  // further to the right. Asymmetrical.
-
-  else if (k === 15) {
-
-    var aS = 0.26 + 0.20 * v;
-
-    var bS = 0.065 + 0.095 * v;
-
-    var tiltS = -0.40 + 0.06 * v;
-
-    var exS = (-0.46 + aS) + aS * c;
-
-    var eyS = bS * s;
-
-    x = exS * Math.cos(tiltS) -
-      eyS * Math.sin(tiltS);
-
-    y = exS * Math.sin(tiltS) +
-      eyS * Math.cos(tiltS);
-
-  }
-
-  // 16 — AMOEBA BLOBS
-  // Soft, irregular, organic outlines. Every layer
-  // has its own slow wobble.
-
-  else {
-
-    var ph = j * 1.7;
-
-    var br = (0.55 + 0.45 * v) * (
-      1 +
-      0.16 * Math.sin(2 * t + ph) +
-      0.11 * Math.sin(3 * t + ph * 1.3 + 1.0) +
-      0.05 * Math.sin(5 * t + ph * 0.7)
-    );
-
-    x = 0.44 * br * c;
-
-    y = 0.40 * br * s;
-
-  }
-
-  return { x: x, y: y };
-
-}
-
-// =========================================
-// TRANSLATE LEARNING INTO GEOMETRY
-// =========================================
-
-function bpPoint(t, j) {
-
-  // The state counts up and down without limit,
-  // the list of shapes is a loop.
-
-  var state = bpStates[j];
-
-  var a = Math.floor(state);
-
-  var blend = state - a;
-
-  // While a layer changes shape it swirls
-  // slightly around the centre.
-
-  var v = j / Math.max(1, LAYER_COUNT - 1);
-
-  var q = v * 2 - 1;
-
-  var twist =
-    Math.sin(blend * Math.PI) *
-    q * TRANSITION_TWIST;
-
-  var p = bpGeometry(bpShapeAt(a), t + twist, j);
-
-  var r = bpGeometry(bpShapeAt(a + 1), t + twist, j);
-
-  var x = bpMix(p.x, r.x, blend);
-
-  var y = bpMix(p.y, r.y, blend);
-
-  // Learned weight.
-
-  var weight = bpVisualWeights[j] - 0.92;
-
-  // Backpropagated error.
-
-  var error = bpVisualErrors[j];
-
-  // Slight tension from learning.
-
-  x += ERROR_DEFORMATION *
-    (weight * 0.045 + error * 0.20) *
-    Math.sin(2 * t);
-
-  y += ERROR_DEFORMATION *
-    (weight * 0.025 + error * 0.12) *
-    Math.cos(t);
-
-  return { x: x, y: y };
-
-}
-
-// =========================================
-// KEEP EVERYTHING INSIDE THE FRAME
-// =========================================
-
-// Space the outermost lines and circles need
-// between their centre line and the frame edge:
-// circle radius (including its breathing),
-// circle outline and the glow.
-
-function bpInset() {
-
-  var unit = Math.min(width, height);
-
-  var weight = Math.max(0.5, unit * STRING_WEIGHT);
-
-  var glowHalf =
-    (GLOW_STRENGTH > 0 ? weight * GLOW_WIDTH : weight) * 0.5;
-
-  var circleHalf =
-    unit * CIRCLE_SIZE * 0.5 * (1 + NODE_PULSE) +
-    Math.max(0.8, unit * CIRCLE_STROKE) * 0.5;
-
-  return Math.max(circleHalf, glowHalf) + 1;
-
-}
-
-// =========================================
-// GENERATE FULLSCREEN PATHS
-// =========================================
-
-function bpGeneratePaths() {
-
-  bpPaths = [];
-
-  var maxX = 0;
-  var maxY = 0;
-
-  for (var j = 0; j < LAYER_COUNT; j++) {
-
-    var path = [];
-
-    for (var i = 0; i < PATH_RESOLUTION; i++) {
-
-      var t = i / PATH_RESOLUTION * bpTAU;
-
-      var p = bpPoint(t, j);
-
-      maxX = Math.max(maxX, Math.abs(p.x));
-
-      maxY = Math.max(maxY, Math.abs(p.y));
-
-      path.push(p);
-
-    }
-
-    bpPaths.push(path);
-
-  }
-
-  // Scale each axis independently so the
-  // composition fills the frame. The space for
-  // circles and glow is reserved as margin so
-  // nothing is cut off.
-
-  var inset = bpInset();
-
-  var targetX =
-    Math.max(1, width * FILL_WIDTH - 2 * inset) /
-    Math.max(0.0001, maxX * 2);
-
-  var targetY =
-    Math.max(1, height * FILL_HEIGHT - 2 * inset) /
-    Math.max(0.0001, maxY * 2);
-
-  // The scale shrinks at once when needed but
-  // grows back slowly, so the frame stays calm.
-
-  if (bpScaleX <= 0 || bpScaleY <= 0) {
-
-    bpScaleX = targetX;
-    bpScaleY = targetY;
-
-  }
-
-  var scaleBlend =
-    1 - Math.exp(-bpDt * SCALE_SMOOTHING);
-
-  bpScaleX += (targetX - bpScaleX) * scaleBlend;
-  bpScaleY += (targetY - bpScaleY) * scaleBlend;
-
-  bpScaleX = Math.min(bpScaleX, targetX);
-  bpScaleY = Math.min(bpScaleY, targetY);
-
-  for (var j = 0; j < bpPaths.length; j++) {
-
-    var path = bpPaths[j];
-
-    for (var i = 0; i < path.length; i++) {
-
-      path[i].x =
-        width * 0.5 + path[i].x * bpScaleX;
-
-      path[i].y =
-        height * 0.5 + path[i].y * bpScaleY;
-
-    }
-
-    // Even spacing first, then round off
-    // every corner.
-
-    bpPaths[j] = bpSmoothPath(bpResample(path));
-
-  }
-
-  // Safety net: measure the final lines and pull
-  // them inside the frame if anything still
-  // reaches over the edge.
-
-  bpFitInside(inset);
-
-}
-
-function bpFitInside(inset) {
-
-  var cx = width * 0.5;
-  var cy = height * 0.5;
-
-  var limitX = width * FILL_WIDTH * 0.5 - inset;
-  var limitY = height * FILL_HEIGHT * 0.5 - inset;
-
-  var extentX = 0;
-  var extentY = 0;
-
-  for (var j = 0; j < bpPaths.length; j++) {
-
-    for (var i = 0; i < bpPaths[j].length; i++) {
-
-      extentX = Math.max(
-
-        extentX,
-
-        Math.abs(bpPaths[j][i].x - cx)
-
-      );
-
-      extentY = Math.max(
-
-        extentY,
-
-        Math.abs(bpPaths[j][i].y - cy)
-
-      );
-
-    }
-
-  }
-
-  var fx = extentX > limitX ? limitX / extentX : 1;
-  var fy = extentY > limitY ? limitY / extentY : 1;
-
-  if (fx >= 1 && fy >= 1) return;
-
-  for (var j = 0; j < bpPaths.length; j++) {
-
-    for (var i = 0; i < bpPaths[j].length; i++) {
-
-      bpPaths[j][i].x =
-        cx + (bpPaths[j][i].x - cx) * fx;
-
-      bpPaths[j][i].y =
-        cy + (bpPaths[j][i].y - cy) * fy;
-
-    }
-
-  }
-
-  bpScaleX *= fx;
-  bpScaleY *= fy;
-
-}
-
-// =========================================
-// ARC-LENGTH RESAMPLING
-// =========================================
-
-function bpResample(path) {
-
-  var count = path.length;
-
-  var distances = [0];
-
-  var total = 0;
-
-  for (var i = 0; i < count; i++) {
-
-    var a = path[i];
-
-    var b = path[(i + 1) % count];
-
-    total += Math.hypot(
-      b.x - a.x,
-      b.y - a.y
-    );
-
-    distances.push(total);
-
-  }
-
-  var result = [];
-
-  var index = 0;
-
-  for (var i = 0; i < count; i++) {
-
-    var target = i / count * total;
-
-    while (
-      index < count - 1 &&
-      distances[index + 1] < target
-    ) {
-
-      index++;
-
-    }
-
-    var f =
-      (target - distances[index]) /
-      Math.max(
-        0.000001,
-        distances[index + 1] - distances[index]
-      );
-
-    var a = path[index];
-
-    var b = path[(index + 1) % count];
-
-    result.push({
-
-      x: bpMix(a.x, b.x, f),
-
-      y: bpMix(a.y, b.y, f)
-
-    });
-
-  }
-
-  return result;
-
-}
-
-// =========================================
-// EDGE SMOOTHING
-// =========================================
-
-// Gaussian blur along the closed line.
-// Sharp tips and cusps become soft curves,
-// smooth parts are left untouched.
-
-function bpSmoothPath(path) {
-
-  var radius = Math.round(EDGE_SMOOTHING);
-
-  if (radius < 1) return path;
-
-  var count = path.length;
-
-  var sigma = radius * 0.5;
-
-  var weights = [];
-
-  var sum = 0;
-
-  for (var k = -radius; k <= radius; k++) {
-
-    var w = Math.exp(
-      -(k * k) / (2 * sigma * sigma)
-    );
-
-    weights.push(w);
-
-    sum += w;
-
-  }
-
-  var result = [];
-
-  for (var i = 0; i < count; i++) {
-
-    var x = 0;
-    var y = 0;
-
-    for (var k = -radius; k <= radius; k++) {
-
-      var p =
-        path[((i + k) % count + count) % count];
-
-      var w = weights[k + radius];
-
-      x += p.x * w;
-
-      y += p.y * w;
-
-    }
-
-    result.push({
-
-      x: x / sum,
-
-      y: y / sum
-
-    });
-
-  }
-
-  return result;
-
-}
-
-// =========================================
-// SAMPLE PATH
-// =========================================
-
-function bpSample(j, phase) {
-
-  var path = bpPaths[j];
-
-  phase = ((phase % 1) + 1) % 1;
-
-  var u = phase * path.length;
-
-  var a = Math.floor(u);
-
-  var b = (a + 1) % path.length;
-
-  var f = u - a;
-
-  return {
-
-    x: bpMix(path[a].x, path[b].x, f),
-
-    y: bpMix(path[a].y, path[b].y, f)
-
-  };
-
-}
-
-// =========================================
-// INDIVIDUAL NODE RHYTHM
-// =========================================
-
-// Each node has its own slow drift along the line
-// (independent), plus one shared wave that runs
-// through all layers (system). Both follow the
-// motion clock, so they rest when nobody moves.
-
-function bpNodeOffset(j, i) {
-
-  var seed = bpNodeSeeds[j][i];
-
-  var own =
-    seed.a * (
-      Math.sin(bpTime * seed.w1 + seed.p) +
-      0.5 * Math.sin(bpTime * seed.w2 + seed.p * 2.3)
-    );
-
-  var system =
-    SYSTEM_WAVE *
-    Math.sin(bpTime * 0.35 - j * 0.9 + i * 0.45);
-
-  return own + system;
-
-}
-
-// Subtle individual size breathing.
-
-function bpPulse(j, i) {
-
-  var seed = bpNodeSeeds[j][i];
-
-  return 1 + NODE_PULSE *
-    Math.sin(bpTime * seed.w2 * 1.5 + seed.p);
-
-}
-
-// =========================================
-// GENERATE CIRCULATING NODES
-// =========================================
-
-function bpGenerateNodes() {
-
-  bpNodes = [];
-
-  for (var j = 0; j < LAYER_COUNT; j++) {
-
-    var row = [];
-
-    var direction = j % 2 === 0 ? 1 : -1;
-
-    for (var i = 0; i < NODES_PER_LAYER; i++) {
-
-      var phase =
-        i / NODES_PER_LAYER +
-        bpTravel * direction +
-        j * 0.027 +
-        bpNodeOffset(j, i);
-
-      var p = bpSample(j, phase);
-
-      p.phase = phase;
-
-      row.push(p);
-
-    }
-
-    bpNodes.push(row);
-
-  }
-
-}
-
-// =========================================
-// DRAW SINGLE OPTICAL LINES
-// =========================================
-
-function bpDrawLoops(weight, col) {
-
-  noFill();
-
-  stroke(col);
-
-  strokeWeight(weight);
-
-  // One continuous closed line per layer,
-  // running through all of its points.
-
-  for (var j = 0; j < LAYER_COUNT; j++) {
-
-    var path = bpPaths[j];
-
-    beginShape();
-
-    for (var i = 0; i < path.length; i++) {
-
-      vertex(path[i].x, path[i].y);
-
-    }
-
-    endShape(CLOSE);
-
-  }
-
-}
-
-function bpDrawStrings() {
-
-  var unit = Math.min(width, height);
-
-  var weight = Math.max(
-    0.5,
-    unit * STRING_WEIGHT
-  );
-
-  // Soft halo.
-
-  if (GLOW_STRENGTH > 0) {
-
-    var glow = color(FOREGROUND_COLOR);
-
-    glow.setAlpha(
-      255 * bpClamp(GLOW_STRENGTH, 0, 1)
-    );
-
-    bpDrawLoops(weight * GLOW_WIDTH, glow);
-
-  }
-
-  // Crisp line.
-
-  bpDrawLoops(weight, color(FOREGROUND_COLOR));
-
-}
-
-// =========================================
-// DRAW INTERDEPENDENT CONNECTIONS
-// =========================================
-
-function bpDrawConnections() {
-
-  var unit = Math.min(width, height);
-
-  var inset = bpInset();
-
-  noFill();
-
-  stroke(FOREGROUND_COLOR);
-
-  strokeWeight(
-    Math.max(0.35, unit * CONNECTION_WEIGHT)
-  );
-
-  for (var j = 0; j < LAYER_COUNT - 1; j++) {
-
-    for (var i = 0; i < CONNECTION_COUNT; i++) {
-
-      var index =
-        Math.floor(
-          i * NODES_PER_LAYER / CONNECTION_COUNT
-        );
-
-      var a = bpNodes[j][
-        (index + j) % NODES_PER_LAYER
-      ];
-
-      var b = bpNodes[j + 1][
-        (index + j + 2) % NODES_PER_LAYER
-      ];
-
-      var my = (a.y + b.y) * 0.5;
-
-      var error = bpVisualErrors[j];
-
-      var tension = error * unit * 0.15;
-
-      // The curve may not leave the frame.
-
-      var c1x = bpClamp(
-
-        a.x + tension,
-
-        inset,
-
-        width - inset
-
-      );
-
-      var c2x = bpClamp(
-
-        b.x - tension,
-
-        inset,
-
-        width - inset
-
-      );
-
-      bezier(
-        a.x, a.y,
-        c1x, my,
-        c2x, my,
-        b.x, b.y
-      );
-
-    }
-
-  }
-
-}
-
-// =========================================
-// DRAW FILLED CIRCLES
-// =========================================
-
-function bpDrawCircles() {
-
-  var unit = Math.min(width, height);
-
-  var diameter = unit * CIRCLE_SIZE;
-
-  fill(FOREGROUND_COLOR);
-
-  stroke(FOREGROUND_COLOR);
-
-  strokeWeight(
-    Math.max(0.8, unit * CIRCLE_STROKE)
-  );
-
-  for (var j = 0; j < bpNodes.length; j++) {
-
-    for (var i = 0; i < bpNodes[j].length; i++) {
-
-      var p = bpNodes[j][i];
-
-      var d = diameter * bpPulse(j, i);
-
-      ellipse(p.x, p.y, d, d);
-
-    }
-
-  }
-
-}
-
-// =========================================
-// RESET LEARNING
-// =========================================
 
 function keyPressed() {
+  if (key === 'r' || key === 'R') build();
+  if (key === 's' || key === 'S') saveCanvas('mycelium', 'png');
+}
 
-  if (key === "r" || key === "R") {
+function mousePressed() {
+  if (!gmap) return;
+  // plant new mycelium where you click
+  const b = toSheet(mouseX, mouseY);
+  idleFrames = 0;
+  for (let k = 0; k < 3; k++) addTip(b.x, b.y, random(TWO_PI), random(8, 14));
+}
 
-    bpInitialize();
+function draw() {
+  if (!gmap) return; // still loading
 
+  updatePeople();
+  checkCrowd();
+  // the fastest walker drives the breathing and the trails;
+  // where people stand turns the camera, the closest one brings it near
+  let v = 0, sumX = 0, closest = 0;
+  for (const p of people) {
+    v = max(v, p.speed);
+    sumX += p.x;
+    closest = max(closest, p.close);
+  }
+  mouseSpeed = lerp(mouseSpeed, min(v * 3, 80), 0.06);
+  breathPhase += BREATH_BASE + mouseSpeed * BREATH_MOUSE;
+
+  // nobody moving for a while: the camera takes over and drifts by itself
+  if (v > 1.5) lastMove = millis();
+  const idle = isIdle = millis() - lastMove > IDLE_AFTER;
+  idleBlend = lerp(idleBlend, idle ? 1 : 0, idle ? 0.005 : 0.05); // ease in slowly, hand back quickly
+  const tt = millis() * 0.0001;
+  const driftX = (noise(tt, 11) - 0.5) * 2 * IDLE_DRIFT + 0.25 * sin(tt * 3.1);
+  const driftY = (noise(tt, 77) - 0.5) * 2 * IDLE_DRIFT + 0.25 * sin(tt * 2.3);
+
+  // smoothed viewer direction moves the camera: left/right turns it,
+  // coming close (-1) tilts it and zooms in
+  const vx = people.length ? constrain((sumX / people.length - width / 2) / (width / 2), -1, 1) : 0;
+  const vy = 1 - 2 * closest;
+  px = lerp(px, lerp(vx, constrain(driftX, -1, 1), idleBlend), 0.06);
+  py = lerp(py, lerp(vy, constrain(driftY, -1, 1), idleBlend), 0.06);
+  breatheCamera();
+  updateCamera();
+
+  // motion trails: fade the last frame into a dark warm grey
+  noStroke();
+  fill(...BG, map(mouseSpeed, 0, 30, TRAIL_CALM, TRAIL_FAST, true));
+  rect(0, 0, width, height);
+
+  updateRoom();          // the hidden grid flows toward you
+  walkGrow();            // people walking by / standing still sprout roots
+  growMycelium();        // middle layer
+  drawRoots();
+  drawSpores();
+}
+
+// ─────────────────────────────────────────────
+// 3D CAMERA
+// World: origin at the centre of the screen, y down, z toward the viewer.
+// The roots lie around z = 0, inside the room.
+// ─────────────────────────────────────────────
+
+// the camera breathes like a living thing while the visitor moves.
+// Movement wakes it up; when the movement stops, its breathing slows down and
+// it settles back to rest, holding still.
+function breatheCamera() {
+  const awake = constrain(mouseSpeed / CAM_BREATH_WAKE, 0, 1);
+  // wakes up quickly, calms down slowly
+  camLife = lerp(camLife, awake, awake > camLife ? 0.05 : 0.02);
+  // the breath only moves on while the camera is awake, so it truly stops
+  camPhase += CAM_BREATH_RATE * camLife;
+}
+
+function updateCamera() {
+  // breath shape: quicker in-breath, longer out-breath, never quite regular
+  const irregular = 0.85 + 0.3 * noise(camPhase * 0.3, 500);
+  const br = sin(camPhase + 0.4 * sin(camPhase)) * irregular;  // -1 .. 1
+  const sway = noise(camPhase * 0.5, 900) - 0.5;                // slow wandering
+  const life = camLife;
+
+  // far things shift with the viewer, near things against: real parallax.
+  // Up/down tilts the view, and the top zooms in.
+  // On top of that the breath: drift in on the in-breath, nod, sway and roll.
+  const yaw = -px * CAM_YAW + life * CAM_BREATH_SWAY * 2 * sway;
+  const pitch = -py * CAM_PITCH + life * CAM_BREATH_SWAY * br;
+  const roll = life * CAM_BREATH_ROLL * sin(camPhase * 0.5 + 1.3);
+  dolly = life * CAM_BREATH_DOLLY * U * (0.5 + 0.5 * br);
+  zoom = map(py, -1, 1, ZOOM_TOP, ZOOM_BOTTOM);
+  // top: deeper, bottom: shallower (smoothly in between, through 1 in the middle)
+  depth = py < 0 ? lerp(1, DEPTH_TOP, -py) : lerp(1, DEPTH_BOTTOM, py);
+  cosY = cos(yaw); sinY = sin(yaw);
+  cosP = cos(pitch); sinP = sin(pitch);
+  cosR = cos(roll); sinR = sin(roll);
+
+  // transform of the flat depth z = 0, used to find where the mouse points among the roots
+  project(0, 0, 0);
+  const e = P.x, f = P.y;
+  project(100, 0, 0);
+  const a = (P.x - e) / 100, b = (P.y - f) / 100;
+  project(0, 100, 0);
+  const c = (P.x - e) / 100, d = (P.y - f) / 100;
+  const det = a * d - b * c;
+  sheet = { a, b, c, d, e, f, ia: d / det, ib: -b / det, ic: -c / det, id: a / det };
+}
+
+// world point -> screen; result in P (x, y and perspective scale s)
+function project(x, y, z) {
+  if (z < 0) z *= depth;                           // the room stretches deeper or shallower
+  const x1 = x * cosY + z * sinY;
+  const z1 = -x * sinY + z * cosY;
+  const y1 = y * cosP - z1 * sinP;
+  const z2 = y * sinP + z1 * cosP;
+  const f = FOCAL * U;
+  const s = (f / max(f - z2 - dolly, 1)) * zoom;   // dolly: camera moved closer
+  const sx = x1 * s, sy = y1 * s;
+  P.x = width / 2 + sx * cosR - sy * sinR;           // roll around the view axis
+  P.y = height / 2 + sx * sinR + sy * cosR;
+  P.s = s;
+}
+
+// screen point -> mycelium buffer point
+function toSheet(sx, sy) {
+  const dx = sx - sheet.e, dy = sy - sheet.f;
+  const wx = sheet.ia * dx + sheet.ic * dy;
+  const wy = sheet.ib * dx + sheet.id * dy;
+  return { x: wx + width / 2 + M, y: wy + height / 2 + M };
+}
+
+// ─────────────────────────────────────────────
+// MIDDLE LAYER — mycelium steered by the hidden photo
+// ─────────────────────────────────────────────
+
+function startMycelium() {
+  bw = width + 2 * M;
+  bh = height + 2 * M;
+  segCount = 0;
+  rootAlpha = 1;
+  cols = ceil(bw / CELL);
+  rows = ceil(bh / CELL);
+  grid = new Int32Array(cols * rows).fill(0);
+  tips = [];
+  anchors = [];
+  totalSteps = 0;
+  idleFrames = 0;
+  startFrame = frameCount;
+  lifeStart = millis();
+  sporing = false;
+  spores = [];
+  buildGrowthMap();
+
+  // main trunk from the brightest spot at the bottom, plus a few from the sides
+  const bottom = brightest((u) => [bw * lerp(0.3, 0.7, u), bh - 8]);
+  addTip(bottom[0], bottom[1], -HALF_PI, 26);
+  const left = brightest((u) => [8, bh * lerp(0.4, 0.95, u)]);
+  addTip(left[0], left[1], -0.4, 18);
+  const right = brightest((u) => [bw - 8, bh * lerp(0.3, 0.9, u)]);
+  addTip(right[0], right[1], PI + 0.4, 18);
+  const top = brightest((u) => [bw * lerp(0.15, 0.85, u), 8]);
+  addTip(top[0], top[1], HALF_PI, 14);
+}
+
+// the growth map, one value per grid cell (never drawn): either freshly
+// generated lightning (new bolts every restart) or the photo
+function buildGrowthMap() {
+  const g = createGraphics(cols, rows);
+  g.pixelDensity(1);
+  g.background(0);
+  if (MAP_SOURCE === 'photo' && mapImg) {
+    // cover the buffer, like CSS background-size: cover
+    const s = max(cols / mapImg.width, rows / mapImg.height);
+    const w = mapImg.width * s, h = mapImg.height * s;
+    g.image(mapImg, (cols - w) / 2, (rows - h) / 2, w, h);
+  } else {
+    drawLightning(g);
+  }
+  g.loadPixels();
+
+  let m = new Float32Array(cols * rows);
+  let lo = 1, hi = 0;
+  for (let i = 0; i < cols * rows; i++) {
+    const v = (g.pixels[i * 4] + g.pixels[i * 4 + 1] + g.pixels[i * 4 + 2]) / 765;
+    m[i] = v;
+    lo = min(lo, v);
+    hi = max(hi, v);
+  }
+  g.remove();
+
+  // stretch the contrast, then soften so strands can "feel" a vein nearby
+  for (let i = 0; i < m.length; i++) m[i] = constrain((m[i] - lo) / max(hi - lo, 0.001), 0, 1);
+  // the grid's lines: bright veins, so roots tend to grow along them
+  const wide = REVEAL_WIDTH * 1.6 * U;
+  for (let cy = 0; cy < rows; cy++) {
+    for (let cx = 0; cx < cols; cx++) {
+      toWorld((cx + 0.5) * CELL, (cy + 0.5) * CELL);
+      gridAt(W.x, W.y, W.z, 0);
+      const line = max(Math.exp(-((GR.across / wide) ** 2)), 0.7 * Math.exp(-((GR.along / wide) ** 2)));
+      const i = cy * cols + cx;
+      m[i] = max(m[i] * 0.75, GRID_PULL * line);
+    }
+  }
+  for (let pass = 0; pass < 2; pass++) m = blurMap(m);
+  gmap = m;
+}
+
+// lightning: a few bolts striking down from the top, each zig-zagging and
+// forking into thinner side branches. Drawn at grid size (1 px = 1 cell).
+function drawLightning(g) {
+  g.strokeCap(ROUND);
+  g.blendMode(LIGHTEST); // overlapping strokes keep the brightest value
+  for (let b = 0; b < BOLTS; b++) {
+    const x = cols * random(0.15, 0.85);
+    // main bolt aims at a point near the bottom, side bolts end sooner
+    const len = rows * (b === 0 ? random(0.95, 1.1) : random(0.5, 0.85));
+    bolt(g, x, -2, HALF_PI + random(-0.25, 0.25), len, b === 0 ? 3.2 : 2.2, 0);
+  }
+}
+
+function bolt(g, x, y, a, len, w, depth) {
+  const home = a;
+  let travelled = 0;
+  while (travelled < len && w > 0.4) {
+    // sharp zig-zags, always pulled back toward the bolt's own direction
+    a = home + random(-0.7, 0.7);
+    const step = random(2, 5);
+    const nx = x + cos(a) * step, ny = y + sin(a) * step;
+    // faint wide glow (lets strands nearby find the bolt), then the bright core
+    g.stroke(45);
+    g.strokeWeight(w * 5);
+    g.line(x, y, nx, ny);
+    g.stroke(255 * min(1, 0.45 + w / 3));
+    g.strokeWeight(w);
+    g.line(x, y, nx, ny);
+    x = nx;
+    y = ny;
+    travelled += step;
+    // fork: a thinner branch splits off and heads out sideways and down
+    if (depth < 3 && random() < 0.09) {
+      const side = random() < 0.5 ? -1 : 1;
+      bolt(g, x, y, home + side * random(0.4, 0.9), (len - travelled) * random(0.3, 0.7), w * 0.6, depth + 1);
+    }
+    w *= 0.997;
+  }
+}
+
+function blurMap(src) {
+  const out = new Float32Array(src.length);
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++) {
+      let sum = 0, n = 0;
+      for (let j = -1; j <= 1; j++) {
+        for (let i = -1; i <= 1; i++) {
+          const gx = x + i, gy = y + j;
+          if (gx >= 0 && gy >= 0 && gx < cols && gy < rows) {
+            sum += src[gy * cols + gx];
+            n++;
+          }
+        }
+      }
+      out[y * cols + x] = sum / n;
+    }
+  }
+  return out;
+}
+
+function mapAt(x, y) {
+  const cx = floor(x / CELL), cy = floor(y / CELL);
+  if (cx < 0 || cy < 0 || cx >= cols || cy >= rows) return 0;
+  return gmap[cy * cols + cx];
+}
+
+// try points along a line, return the one on the brightest part of the photo
+function brightest(at) {
+  let best = at(0.5), bv = -1;
+  for (let i = 0; i < 40; i++) {
+    const p = at(random());
+    const v = mapAt(p[0], p[1]);
+    if (v > bv) { bv = v; best = p; }
+  }
+  return best;
+}
+
+function addTip(x, y, a, w, feather = false, sprout = false) {
+  if (tips.length >= MAX_TIPS) return;
+  tips.push({
+    x, y, a, home: a, w, id: nextId++, steps: 0,
+    feather, life: feather ? floor(random(3, 10)) : Infinity, sprout,
+  });
+}
+
+// everyone the RealSense sees (from above: x = where along the screen,
+// y = how close to the screen). Each is matched to the nearest person of the
+// last frame, so speed and standing time carry over.
+function updatePeople() {
+  const now = [];
+  const blobs = poster.blobs || [];
+  if (trackerOn()) {
+    // the RealSense: everyone it sees (an empty list = nobody is there)
+    for (const b of blobs) {
+      let x = b.x <= 1.5 ? b.x * width : b.x;
+      let y = b.y <= 1.5 ? b.y * height : b.y;
+      if (FLIP_X) x = width - x;
+      if (FLIP_Y) y = height - y;
+      now.push({ x, y });
+    }
+  } else {
+    // no tracker: the mouse is the visitor
+    now.push({ x: mouseX, y: mouseY, mouse: true });
+  }
+  for (const p of now) {
+    let best = null, bd = (120 * U) ** 2;
+    for (const o of people) {
+      const d = (o.x - p.x) ** 2 + (o.y - p.y) ** 2;
+      if (d < bd) { bd = d; best = o; }
+    }
+    p.speed = best ? lerp(best.speed, dist(p.x, p.y, best.x, best.y), 0.3) : 0;
+    p.close = constrain(NEAR_IS_TOP ? 1 - p.y / height : p.y / height, 0, 1);
+    if (best && dist(p.x, p.y, best.ax, best.ay) < DWELL_RADIUS * U) {
+      p.ax = best.ax; p.ay = best.ay;
+      p.dwell = best.dwell + deltaTime;
+    } else {
+      p.ax = p.x; p.ay = p.y;
+      p.dwell = 0;
+    }
+  }
+  people = now;
+}
+
+// is the RealSense tracker sending? (it sends many times a second, even when
+// it sees nobody; after 2 s of silence the mouse takes over)
+function trackerOn() {
+  return typeof poster.hasOSCSignal === 'function' ? poster.hasOSCSignal(2000) : !!poster.connected;
+}
+
+// a second person walks in: the roots dissolve into spores and fly off,
+// and it all starts again. Only once per visit of two or more.
+function checkCrowd() {
+  const now = millis();
+  if (people.length >= 2) {
+    loneSince = 0;
+    if (!crowdSince) crowdSince = now;
+    if (crowdArmed && !sporing && now - crowdSince > SECOND_HOLD) {
+      releaseSpores();
+      crowdArmed = false;
+    }
+  } else {
+    crowdSince = 0;
+    if (!loneSince) loneSince = now;
+    if (now - loneSince > SECOND_REARM) crowdArmed = true;
+  }
+}
+
+// planting keeps the roots from turning into spores early
+function wake() {
+  idleFrames = 0;
+}
+
+// walking by sprouts roots all along the strip of wall in front of you, more
+// the faster and closer you walk. Standing still grows thick roots at eye
+// height in front of you: the longer you stand, the thicker.
+function walkGrow() {
+  if (sporing) return;
+  const someone = trackerOn() && people.length > 0;
+  for (const p of people) {
+    // walking
+    const pace = constrain(p.speed / WALK_FULL, 0, 1);
+    if (random() < WALK_SPROUT * pace * (0.4 + 0.6 * p.close)) {
+      const b = toSheet(p.x + random(-WALK_COLUMN, WALK_COLUMN) * U, random(0.05, 0.95) * height);
+      addTip(b.x, b.y, random(TWO_PI), random(2, 5) * (0.6 + 0.8 * p.close), false, true);
+      wake();
+    }
+
+    // standing still (with the mouse: only while it is not idle)
+    if (p.dwell < DWELL_START || (isIdle && !someone)) continue;
+    const held = p.dwell - DWELL_START;
+    const sx = p.ax, sy = EYE_Y * height;
+    // a soft ring that grows while roots sprout, so the visitor sees it working
+    const ring = min(1, held / 3000);
+    noFill();
+    stroke(255, 60 + 120 * ring);
+    strokeWeight(1);
+    circle(sx, sy, (14 + 30 * ring) * U * (1 + 0.08 * sin(millis() * 0.008)));
+    if (random() < min(0.6, 0.08 + held / 5000)) {
+      const b = toSheet(sx, sy);
+      const w = min(DWELL_MAX_W, 2 + held / 500);
+      addTip(b.x + random(-4, 4), b.y + random(-4, 4), random(TWO_PI), w, false, true);
+      wake();
+    }
+  }
+}
+
+function growMycelium() {
+  if (sporing) return;
+  // old enough, or everything has stopped growing: the roots turn into spores
+  if (tips.length === 0) idleFrames++;
+  if (idleFrames > 240 || millis() - lifeStart > LIFE_TIME * 1000) {
+    releaseSpores();
+    return;
   }
 
-}
+  // the strip in front of each person (in growth-grid coordinates)
+  const lanes = people.map((p) => {
+    const e = toSheet(p.x, EYE_Y * height);
+    return { x: e.x, y: e.y, half: WALK_COLUMN * U * 1.5 };
+  });
 
-// =========================================
-// UTILITIES
-// =========================================
-
-function bpMix(a, b, t) {
-
-  return a + (b - a) * t;
-
-}
-
-function bpClamp(x, a, b) {
-
-  return Math.max(a, Math.min(b, x));
-
-}
-
-// Returns the shape at a position in the endless
-// order. The order is built from shuffled rounds of
-// all shapes, so a shape only comes back after every
-// other shape has been shown, and never twice in a row.
-
-function bpShapeAt(n) {
-
-  if (bpSequence.length === 0) {
-
-    bpSequence.push(bpWrap(START_SHAPE));
-
+  // keep the network alive: new side shoots sprout from existing strands
+  // (preferring bright parts of the photo) until the screen is full
+  const full =
+    totalSteps > (bw * bh) / 30 ||
+    segCount > MAX_SEGS * 0.85 ||
+    frameCount - startFrame > 60 * 120;
+  if (!full && tips.length < 40 && anchors.length > 0) {
+    let an = random(anchors);
+    for (let k = 0; k < 3; k++) {
+      const o = random(anchors);
+      if (mapAt(o.x, o.y) > mapAt(an.x, an.y)) an = o;
+    }
+    const side = random() < 0.5 ? -1 : 1;
+    addTip(an.x, an.y, an.a + side * random(0.6, 1.4), max(1.5, an.w * 0.6));
   }
 
-  while (bpSequence.length <= n + 1) {
+  for (let i = tips.length - 1; i >= 0; i--) {
+    const t = tips[i];
+    let lane = null;
+    for (const l of lanes) if (abs(t.x - l.x) < l.half) { lane = l; break; }
+    const near = lane !== null;
+    // the photo sets the pace: fast on bright veins, slow in the dark.
+    // Near the visitor everything grows fast.
+    const pace = GROW_SPEED * (0.25 + 1.5 * mapAt(t.x, t.y));
+    const steps = near ? 3 : random() < pace ? 1 : 0;
 
-    var deck = [];
-
-    for (var i = 0; i < SHAPE_COUNT; i++) {
-
-      deck.push(i);
-
+    for (let s = 0; s < steps; s++) {
+      if (!growTip(t, near && !t.sprout ? atan2(lane.y - t.y, lane.x - t.x) : null)) {
+        tips.splice(i, 1);
+        break;
+      }
     }
+  }
+}
 
-    // Shuffle.
+// returns false when the tip dies
+function growTip(t, target) {
+  // wander, but keep pulling back toward its own direction (no circles)
+  t.a += (noise(t.x * 0.01, t.y * 0.01, t.id * 0.37) - 0.5) * 0.35;
+  let back = t.home - t.a;
+  back = atan2(sin(back), cos(back));
+  t.a += back * 0.025;
 
-    for (var i = deck.length - 1; i > 0; i--) {
+  // follow the hidden photo: feel left and right, turn toward the brighter side
+  const PROBE = 14;
+  const mL = mapAt(t.x + cos(t.a - 0.6) * PROBE, t.y + sin(t.a - 0.6) * PROBE);
+  const mR = mapAt(t.x + cos(t.a + 0.6) * PROBE, t.y + sin(t.a + 0.6) * PROBE);
+  t.a += (mR - mL) * MAP_STEER;
 
-      var r = Math.floor(Math.random() * (i + 1));
-
-      var tmp = deck[i];
-
-      deck[i] = deck[r];
-
-      deck[r] = tmp;
-
-    }
-
-    var last = bpSequence[bpSequence.length - 1];
-
-    // The first shape of a new round must differ
-    // from the one before it.
-
-    if (deck[0] === last) {
-
-      var swap = 1 + Math.floor(Math.random() * (deck.length - 1));
-
-      var tmp2 = deck[0];
-
-      deck[0] = deck[swap];
-
-      deck[swap] = tmp2;
-
-    }
-
-    var firstRound = bpSequence.length === 1;
-
-    for (var i = 0; i < deck.length; i++) {
-
-      if (firstRound && deck[i] === bpSequence[0]) continue;
-
-      bpSequence.push(deck[i]);
-
-    }
-
+  // lean toward the visitor
+  if (target !== null) {
+    let diff = target - t.a;
+    diff = atan2(sin(diff), cos(diff));
+    t.a += diff * 0.06;
   }
 
-  return bpSequence[Math.max(0, n)];
+  const step = 3;
+  const nx = t.x + cos(t.a) * step;
+  const ny = t.y + sin(t.a) * step;
 
+  const cx = floor(nx / CELL), cy = floor(ny / CELL);
+  if (cx < 0 || cy < 0 || cx >= cols || cy >= rows) return false;
+
+  // fuse into another strand (makes the net-like loops)
+  const owner = grid[cy * cols + cx];
+  const fused = t.steps > 10 && owner !== 0 && owner !== t.id && random() < 0.5;
+
+  if (!drawSegment(t.x, t.y, nx, ny, t.w)) return false;
+  markGrid(nx, ny, t.w, t.id);
+
+  t.x = nx;
+  t.y = ny;
+  t.steps++;
+  t.w *= 0.998;
+  totalSteps++;
+  if (fused) return false;
+
+  // feather shoots are short and do not branch further
+  if (t.feather) return t.steps < t.life;
+
+  if (t.steps % 8 === 0) anchors.push({ x: t.x, y: t.y, a: t.a, w: t.w });
+
+  // strands starve in the dark parts of the photo
+  const here = mapAt(t.x, t.y);
+  if (t.steps > 20 && here < 0.12 && random() < 0.04) return false;
+
+  // branch, more often on bright veins
+  if (t.w > 1.1 && t.steps > 4 && random() < 0.04 + 0.08 * here) {
+    const side = random() < 0.5 ? -1 : 1;
+    addTip(t.x, t.y, t.a + side * random(0.35, 0.8), t.w * 0.7, false, t.sprout);
+    t.w *= 0.9;
+  }
+
+  // thin ends grow feathery side shoots, like frost
+  if (t.w < 2.2 && random() < FEATHER) {
+    const side = random() < 0.5 ? -1 : 1;
+    addTip(t.x, t.y, t.a + side * random(0.5, 1.1), max(0.7, t.w * 0.7), true);
+  }
+  return t.w > 0.6;
 }
 
-// Wraps any number into the range of shapes.
-
-function bpWrap(k) {
-
-  return ((k % SHAPE_COUNT) + SHAPE_COUNT) % SHAPE_COUNT;
-
+function markGrid(x, y, w, id) {
+  const r = max(0, floor(w / 2 / CELL));
+  const cx = floor(x / CELL), cy = floor(y / CELL);
+  for (let j = -r; j <= r; j++) {
+    for (let i = -r; i <= r; i++) {
+      const gx = cx + i, gy = cy + j;
+      if (gx >= 0 && gy >= 0 && gx < cols && gy < rows) grid[gy * cols + gx] = id;
+    }
+  }
 }
 
-// Silas
+// depth of the roots at a point of the grid: a smooth hilly field, so strands
+// that meet in the grid also meet in 3D
+// grid point -> world point on the room's walls (stored in W).
+// The flat growth grid is wrapped onto the corridor: the edge of the grid lies
+// on the walls right next to you, the middle of the grid lies deep down the
+// corridor, and the very middle on its far end. Each point is put at the depth
+// where the wall shows up at that spot on the screen, so with the camera at
+// rest the roots appear where they grew, but in 3D they cling to the walls.
+const W = { x: 0, y: 0, z: 0 };
+function toWorld(x, y) {
+  const fx = x - M - width / 2, fy = y - M - height / 2;
+  const f = FOCAL * U;
+  const rMin = f / (f + ROOM_DEPTH * U);            // the far end of the corridor
+  // how far out the point is, 1 = at the screen's edge (rectangular, like the room)
+  const r = max(abs(fx) / (width / 2), abs(fy) / (height / 2), rMin);
+  W.x = (fx / r) * ROOT_INSET;
+  W.y = (fy / r) * ROOT_INSET;
+  W.z = f * (1 - 1 / r);                            // the wall appears at size r at this depth
+}
+
+// store one root segment in 3D; returns false when the store is full
+function drawSegment(x0, y0, x1, y1, w) {
+  if (segCount >= MAX_SEGS) return false;
+  const i = segCount * 7;
+  toWorld(x0, y0);
+  segs[i] = W.x; segs[i + 1] = W.y; segs[i + 2] = W.z;
+  toWorld(x1, y1);
+  segs[i + 3] = W.x; segs[i + 4] = W.y; segs[i + 5] = W.z;
+  segs[i + 6] = w;
+  segCount++;
+  return true;
+}
+
+// draw every root segment in perspective. Segments are grouped by line width
+// and depth shade, so the whole network costs only a few stroke calls.
+function drawRoots() {
+  const ctx = drawingContext;
+  const paths = new Map();
+  const wave = ROOT_BREATH * U;
+
+  for (let k = 0; k < segCount; k++) {
+    const i = k * 7;
+    // roots slowly rise and sink with the breath
+    const z0 = segs[i + 2] + wave * sin(breathPhase * 0.7 + segs[i + 1] * 0.01);
+    const z1 = segs[i + 5] + wave * sin(breathPhase * 0.7 + segs[i + 4] * 0.01);
+    project(segs[i], segs[i + 1], z0);
+    const x0 = P.x, y0 = P.y, s0 = P.s;
+    project(segs[i + 3], segs[i + 4], z1);
+
+    const w = segs[i + 6] * (s0 + P.s) * 0.5;      // near roots look thicker
+    const wi = min(24, round(w * 2));               // width in half pixels
+    const near = (s0 + P.s) * 0.5 / zoom;           // 1 = at the screen, small = deep in the corridor
+    const shade = near < 0.35 ? 0 : near < 0.7 ? 1 : 2; // far, middle, near
+    // on a grid line it lights up: that is how the grid shows
+    gridAt((segs[i] + segs[i + 3]) / 2, (segs[i + 1] + segs[i + 4]) / 2, (z0 + z1) / 2, roomScroll);
+    const lw = REVEAL_WIDTH * U;
+    let lit = max(Math.exp(-((GR.across / lw) ** 2)), Math.exp(-((GR.along / lw) ** 2)));
+    if (GR.even) lit = max(lit, roomCheck * REVEAL_CHECK);
+    const glow = min(4, round(lit * 4));            // 0 dim .. 4 on a line
+    const key = glow * 1000 + shade * 100 + wi;
+
+    let path = paths.get(key);
+    if (!path) { path = new Path2D(); paths.set(key, path); }
+    path.moveTo(x0, y0);
+    path.lineTo(P.x, P.y);
+  }
+
+  ctx.save();
+  ctx.globalAlpha = rootAlpha;
+  ctx.lineCap = 'round';
+  for (const [key, path] of paths) {
+    const glow = floor(key / 1000), shade = floor(key / 100) % 10, wi = key % 100;
+    // far roots dimmer, near roots pure white; between the grid lines dim
+    const g = round([150, 205, 255][shade] * lerp(REVEAL_DIM, 1, glow / 4));
+    ctx.strokeStyle = `rgb(${g},${g},${g})`;
+    ctx.lineWidth = max(0.4, wi / 2);
+    ctx.stroke(path);
+  }
+
+  // the growing front glows a little brighter
+  ctx.fillStyle = '#fff';
+  for (const t of tips) {
+    toWorld(t.x, t.y);
+    project(W.x, W.y, W.z + wave * sin(breathPhase * 0.7 + W.y * 0.01));
+    const r = (t.feather ? 0.8 : 1 + t.w * 0.25) * P.s;
+    ctx.beginPath();
+    ctx.arc(P.x, P.y, r, 0, TWO_PI);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+// ─────────────────────────────────────────────
+// ROOM — an endless corridor, never drawn. Its cross-section is the poster's
+// rectangle, cut into tiles; rings of tiles run deep into the distance and
+// flow slowly toward the viewer. Only the roots show where its lines are.
+// ─────────────────────────────────────────────
+
+function updateRoom() {
+  // flow toward the viewer; movement speeds it up and wakes the checkerboard
+  roomScroll += (ROOM_FLOW + mouseSpeed * ROOM_FLOW_MOVE) * U;
+  roomCheck = lerp(roomCheck, constrain(mouseSpeed / ROOM_CHECK_WAKE, 0, 1), 0.04);
+}
+
+// how far a point on the walls is from the room's grid lines (into GR):
+// across = to the nearest line running down the corridor,
+// along = to the nearest ring (the rings flow toward you by `scroll`),
+// even = whether it lies on a checkerboard tile
+const GR = { across: 0, along: 0, even: false };
+function gridAt(x, y, z, scroll) {
+  const step = ROOM_CELL * U;
+  const RX = width / 2, RY = height / 2;
+  const ax = x / ROOT_INSET, ay = y / ROOT_INSET;
+  // on the floor/ceiling the lines run at fixed x, on the side walls at fixed y
+  let pos, cell;
+  if (abs(ay) / RY > abs(ax) / RX) {
+    cell = (2 * RX) / max(2, round((2 * RX) / step));
+    pos = ax + RX;
+  } else {
+    cell = (2 * RY) / max(2, round((2 * RY) / step));
+    pos = ay + RY;
+  }
+  const along = 260 * U - z + scroll;               // rings sit at whole steps of this
+  const off = (v, c) => abs((((v + c / 2) % c) + c) % c - c / 2);
+  GR.across = off(pos, cell);
+  GR.along = off(along, step);
+  GR.even = ((floor(pos / cell) + floor(along / step)) & 1) === 0;
+}
+
+// ─────────────────────────────────────────────
+// SPORES — the end of a life: the roots break up into spores that drift off
+// down the hall into the distance, then everything starts from the beginning
+// ─────────────────────────────────────────────
+
+function releaseSpores() {
+  sporing = true;
+  sporeStart = millis();
+  tips = [];
+  spores = [];
+  if (segCount === 0) { startMycelium(); return; }
+  const n = min(SPORE_COUNT, segCount);
+  for (let k = 0; k < n; k++) {
+    // a random point on a random root segment
+    const i = floor(random(segCount)) * 7, u = random();
+    spores.push({
+      x: lerp(segs[i], segs[i + 3], u),
+      y: lerp(segs[i + 1], segs[i + 4], u),
+      z: lerp(segs[i + 2], segs[i + 5], u),
+      vx: random(-0.5, 0.5) * U, vy: random(-0.5, 0.5) * U, vz: 0,
+      delay: random(ROOT_DISSOLVE),   // thick and thin roots don't all let go at once
+      seed: random(1000),
+      size: random(0.5, 1.3),
+    });
+  }
+}
+
+function drawSpores() {
+  if (!sporing) return;
+  const age = (millis() - sporeStart) / 1000;
+  rootAlpha = max(0, 1 - age / ROOT_DISSOLVE);      // the roots dissolve into the spores
+  if (age > SPORE_TIME) { startMycelium(); return; }
+
+  const far = ROOM_DEPTH * U;
+  const BANDS = 6;
+  const paths = [];
+  for (let b = 0; b < BANDS; b++) paths.push(new Path2D());
+  for (const s of spores) {
+    if (age < s.delay) continue;
+    const t = age - s.delay;
+    // swirl like dust in a draught, drift to the middle of the hall,
+    // and get pulled ever faster into the distance
+    s.vx += (noise(s.seed, t * 0.6) - 0.5) * 0.8 * U - s.x * 0.0015;
+    s.vy += (noise(s.seed + 50, t * 0.6) - 0.5) * 0.8 * U - s.y * 0.0015;
+    s.vz -= SPORE_PULL * U * (0.5 + s.size);
+    s.vx *= 0.96; s.vy *= 0.96;
+    s.x += s.vx; s.y += s.vy; s.z += s.vz;
+    if (s.z < -far) continue;
+    project(s.x, s.y, s.z);
+    const r = max(0.5, SPORE_SIZE * s.size * P.s);
+    // bright up close, fading into the distance, flaring up as it lets go
+    const d = constrain(-s.z / far, 0, 1);
+    const a = (1 - d) * min(1, t * 3);
+    const b = min(BANDS - 1, floor(a * BANDS));
+    paths[b].rect(P.x - r / 2, P.y - r / 2, r, r);
+  }
+  const ctx = drawingContext;
+  ctx.save();
+  for (let b = 0; b < BANDS; b++) {
+    ctx.fillStyle = `rgba(255,255,255,${(b + 0.5) / BANDS})`;
+    ctx.fill(paths[b]);
+  }
+  ctx.restore();
+}
