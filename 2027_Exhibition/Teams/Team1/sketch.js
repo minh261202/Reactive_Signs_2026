@@ -22,9 +22,9 @@
 // Life cycle: after a while (LIFE_TIME) the roots dissolve into spores that
 // swirl off down the hall into the distance; then it all grows again from the start.
 // People: the RealSense hangs above the room, so it sees where you are along
-// the screen and how close you stand. While the tracker is running, only the
-// people it sees count (nobody there = nobody); the mouse is used only when
-// no tracker is connected.
+// the screen and how close you stand. Each blob it sends is one person; with
+// no blobs, poster.position is the visitor: the RealSense's /position while
+// OSC messages arrive, the mouse when they stop (after 2 s).
 //   walking by     -> roots sprout and race along the wall strip in front of you,
 //                     more the faster and closer you walk
 //   standing still -> thick roots sprout at eye height in front of you
@@ -456,9 +456,9 @@ function addTip(x, y, a, w, feather = false, sprout = false) {
 // last frame, so speed and standing time carry over.
 function updatePeople() {
   const now = [];
-  const blobs = poster.blobs || [];
-  if (trackerOn()) {
-    // the RealSense: everyone it sees (an empty list = nobody is there)
+  const blobs = poster.blobs;
+  if (blobs && blobs.length) {
+    // the RealSense sees separate people: one per blob (0..1 -> pixels)
     for (const b of blobs) {
       let x = b.x <= 1.5 ? b.x * width : b.x;
       let y = b.y <= 1.5 ? b.y * height : b.y;
@@ -467,8 +467,14 @@ function updatePeople() {
       now.push({ x, y });
     }
   } else {
-    // no tracker: the mouse is the visitor
-    now.push({ x: poster.position.x, y: poster.position.y, mouse: true });
+    // one visitor at poster.position: the library fills it with the
+    // RealSense's /position while OSC arrives, and with the mouse otherwise
+    let x = poster.position.x, y = poster.position.y;
+    if (trackerOn()) {
+      if (FLIP_X) x = width - x;
+      if (FLIP_Y) y = height - y;
+    }
+    now.push({ x, y, mouse: !trackerOn() });
   }
   for (const p of now) {
     let best = null, bd = (120 * U) ** 2;
@@ -489,10 +495,10 @@ function updatePeople() {
   people = now;
 }
 
-// is the RealSense tracker sending? (it sends many times a second, even when
-// it sees nobody; after 2 s of silence the mouse takes over)
+// is the RealSense tracker sending? (it sends /position many times a second;
+// after 2 s of silence the library hands poster.position back to the mouse)
 function trackerOn() {
-  return typeof poster.hasOSCSignal === 'function' ? poster.hasOSCSignal(2000) : !!poster.connected;
+  return typeof poster.hasOSCSignal === 'function' && poster.hasOSCSignal(2000);
 }
 
 // a second person walks in: the roots dissolve into spores and fly off,
@@ -523,7 +529,7 @@ function wake() {
 // height in front of you: the longer you stand, the thicker.
 function walkGrow() {
   if (sporing) return;
-  const someone = trackerOn() && people.length > 0;
+  const someone = trackerOn();
   for (const p of people) {
     // walking
     const pace = constrain(p.speed / WALK_FULL, 0, 1);
