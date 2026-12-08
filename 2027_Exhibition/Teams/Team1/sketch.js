@@ -22,11 +22,15 @@
 // Life cycle: after a while (LIFE_TIME) the roots dissolve into spores that
 // swirl off down the hall into the distance; then it all grows again from the start.
 // People: the RealSense hangs above the room, so it sees where you are along
-// the screen and how close you stand (mouse when no camera runs).
+// the screen and how close you stand. While the tracker is running, only the
+// people it sees count (nobody there = nobody); the mouse is used only when
+// no tracker is connected.
 //   walking by     -> roots sprout and race along the wall strip in front of you,
 //                     more the faster and closer you walk
 //   standing still -> thick roots sprout at eye height in front of you
 //   left / right   -> the room turns;  coming close -> it tilts and zooms in
+//   up / down      -> toward the top the room stretches deeper, toward the
+//                     bottom it gets shallower
 //   a second person comes in -> the roots dissolve into spores and it starts again
 // When nobody moves for a while, the camera drifts slowly by itself.
 // Click to plant new mycelium.   Keys:  R = restart   S = save PNG
@@ -39,6 +43,8 @@ const CAM_PITCH = 0.2;       // how far the camera turns up/down (radians)
 const FOCAL = 900;           // camera lens: smaller = stronger perspective
 const ZOOM_TOP = 1.35;       // zoom when the visitor is at the top (zoomed in)
 const ZOOM_BOTTOM = 0.95;    // zoom when the visitor is at the bottom (zoomed out)
+const DEPTH_TOP = 2.2;       // how much deeper the room looks with the cursor at the top
+const DEPTH_BOTTOM = 0.45;   // how shallow it looks with the cursor at the bottom (1 = normal)
 const CAM_BREATH_RATE = 0.035; // breaths of the camera (phase per frame at full movement)
 const CAM_BREATH_DOLLY = 70; // how far the camera moves in and out with each breath
 const CAM_BREATH_SWAY = 0.035; // how much the camera sways and nods (radians)
@@ -106,6 +112,7 @@ let loneSince = 0;           // when it went back to fewer than two (ms)
 let crowdArmed = true;       // false after a clear, until people have been alone a while
 let U = 1;                   // world unit, scales with the canvas
 let zoom = 1;                // current camera zoom (follows the visitor's height)
+let depth = 1;               // how stretched the room's depth is (follows the visitor's height)
 let cosY = 1, sinY = 0, cosP = 1, sinP = 0, cosR = 1, sinR = 0;
 let camPhase = 0;            // the camera's own breath, only advances while the visitor moves
 let camLife = 0;             // 0..1, how strongly the camera breathes right now
@@ -192,7 +199,7 @@ function draw() {
 
   // smoothed viewer direction moves the camera: left/right turns it,
   // coming close (-1) tilts it and zooms in
-  const vx = constrain((sumX / people.length - width / 2) / (width / 2), -1, 1);
+  const vx = people.length ? constrain((sumX / people.length - width / 2) / (width / 2), -1, 1) : 0;
   const vy = 1 - 2 * closest;
   px = lerp(px, lerp(vx, constrain(driftX, -1, 1), idleBlend), 0.06);
   py = lerp(py, lerp(vy, constrain(driftY, -1, 1), idleBlend), 0.06);
@@ -243,6 +250,8 @@ function updateCamera() {
   const roll = life * CAM_BREATH_ROLL * sin(camPhase * 0.5 + 1.3);
   dolly = life * CAM_BREATH_DOLLY * U * (0.5 + 0.5 * br);
   zoom = map(py, -1, 1, ZOOM_TOP, ZOOM_BOTTOM);
+  // top: deeper, bottom: shallower (smoothly in between, through 1 in the middle)
+  depth = py < 0 ? lerp(1, DEPTH_TOP, -py) : lerp(1, DEPTH_BOTTOM, py);
   cosY = cos(yaw); sinY = sin(yaw);
   cosP = cos(pitch); sinP = sin(pitch);
   cosR = cos(roll); sinR = sin(roll);
@@ -260,6 +269,7 @@ function updateCamera() {
 
 // world point -> screen; result in P (x, y and perspective scale s)
 function project(x, y, z) {
+  if (z < 0) z *= depth;                           // the room stretches deeper or shallower
   const x1 = x * cosY + z * sinY;
   const z1 = -x * sinY + z * cosY;
   const y1 = y * cosP - z1 * sinP;
@@ -446,8 +456,9 @@ function addTip(x, y, a, w, feather = false, sprout = false) {
 // last frame, so speed and standing time carry over.
 function updatePeople() {
   const now = [];
-  const blobs = poster.blobs;
-  if (blobs && blobs.length) {
+  const blobs = poster.blobs || [];
+  if (trackerOn()) {
+    // the RealSense: everyone it sees (an empty list = nobody is there)
     for (const b of blobs) {
       let x = b.x <= 1.5 ? b.x * width : b.x;
       let y = b.y <= 1.5 ? b.y * height : b.y;
@@ -456,7 +467,8 @@ function updatePeople() {
       now.push({ x, y });
     }
   } else {
-    now.push({ x: poster.position.x, y: poster.position.y });
+    // no tracker: the mouse is the visitor
+    now.push({ x: mouseX, y: mouseY, mouse: true });
   }
   for (const p of now) {
     let best = null, bd = (120 * U) ** 2;
@@ -475,6 +487,12 @@ function updatePeople() {
     }
   }
   people = now;
+}
+
+// is the RealSense tracker sending? (it sends many times a second, even when
+// it sees nobody; after 2 s of silence the mouse takes over)
+function trackerOn() {
+  return typeof poster.hasOSCSignal === 'function' ? poster.hasOSCSignal(2000) : !!poster.connected;
 }
 
 // a second person walks in: the roots dissolve into spores and fly off,
@@ -505,7 +523,7 @@ function wake() {
 // height in front of you: the longer you stand, the thicker.
 function walkGrow() {
   if (sporing) return;
-  const someone = poster.blobs && poster.blobs.length > 0;
+  const someone = trackerOn() && people.length > 0;
   for (const p of people) {
     // walking
     const pace = constrain(p.speed / WALK_FULL, 0, 1);
