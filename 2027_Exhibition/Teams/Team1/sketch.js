@@ -117,26 +117,29 @@ var FLOW_SPEED = 0.018;
 
 var INPUT_SMOOTHING = 1.2;
 
-// The 14 base shapes. A movement of a person
-// steps one shape forwards or backwards,
-// the list is a loop:
+// The 17 base shapes. Every movement of a person
+// moves on to a new shape (shuffled order, no
+// repeats until all have been shown):
 //
 // 0  Wave planes (horizontal stack)
-// 1  Vertical coil (vertical stack)
+// 1  Loose spiral (asymmetrical)
 // 2  Concentric rings
-// 3  Vortex (asymmetrical)
-// 4  Diagonal chain
-// 5  Tangent circles (asymmetrical)
-// 6  Intersecting planes (fan)
-// 7  Figure eight
-// 8  Lissajous weave
-// 9  Concentric squares
-// 10 Tilted loops
-// 11 Twisting ribbon
-// 12 Spiral sweep (asymmetrical)
-// 13 Trefoil
+// 3  Tall tangent ellipses
+// 4  Soft flower (five petals)
+// 5  Stacked discs
+// 6  Trefoil knot
+// 7  Lens fan (arcs from one point)
+// 8  Figure eight
+// 9  Raindrops (asymmetrical)
+// 10 Lissajous weave
+// 11 Hourglass (asymmetrical)
+// 12 Concentric squares
+// 13 Twisting ribbon
+// 14 Tangent circles (asymmetrical)
+// 15 Swoosh (asymmetrical)
+// 16 Amoeba blobs (organic)
 
-var SHAPE_COUNT = 14;
+var SHAPE_COUNT = 17;
 
 // Transformation timing (seconds, larger = slower)
 
@@ -240,7 +243,12 @@ var bpStepLocked = false;
 // Current target shape (counts up and down,
 // the geometry wraps around).
 
-var bpShapeTarget = START_SHAPE;
+var bpShapeTarget = 0;
+
+// Endless order of shapes (shuffled, no repeats
+// until all 14 have been shown once).
+
+var bpSequence = [];
 
 var bpWeights = [];
 var bpBiases = [];
@@ -587,15 +595,12 @@ function bpUpdateGesture(speed, dx, dy, dt) {
 
       if (Math.max(ax, ay) > GESTURE_DISTANCE) {
 
-        var direction = ax >= ay
-
-          ? (bpGestureX > 0 ? 1 : -1)
-
-          : (bpGestureY > 0 ? 1 : -1);
-
         // The one and only transformation.
+        // Every movement, in any direction, always
+        // moves on to a NEW shape (never back to one
+        // that was just shown).
 
-        bpShapeTarget += direction;
+        bpShapeTarget += 1;
 
         bpStepLocked = true;
 
@@ -813,7 +818,7 @@ function bpUpdateGeometry(dt) {
 }
 
 // =========================================
-// GEOMETRICAL CONFIGURATIONS (14)
+// GEOMETRICAL CONFIGURATIONS (17)
 // =========================================
 
 function bpGeometry(k, t, j) {
@@ -841,17 +846,27 @@ function bpGeometry(k, t, j) {
 
   }
 
-  // 01 — VERTICAL COIL
-  // Tall rings side by side that overlap
-  // like the turns of a spring lying on its side.
+  // 01 — LOOSE SPIRAL
+  // Wide ellipses that lean, shrink and slide
+  // downwards, like one long ribbon winding
+  // down. Asymmetrical.
 
   else if (k === 1) {
 
-    x = q * 0.30 +
-      0.16 * c +
-      0.05 * s;
+    var szA = 1 - 0.52 * v;
 
-    y = 0.46 * s;
+    var tiltA = -0.40 + 0.16 * v;
+
+    var exA = 0.46 * szA * c;
+    var eyA = 0.20 * szA * s;
+
+    x = exA * Math.cos(tiltA) -
+      eyA * Math.sin(tiltA) +
+      0.08 * q;
+
+    y = exA * Math.sin(tiltA) +
+      eyA * Math.cos(tiltA) +
+      0.30 * q;
 
   }
 
@@ -869,80 +884,93 @@ function bpGeometry(k, t, j) {
 
   }
 
-  // 03 — VORTEX
-  // Tilted rings that shrink, drift and wind
-  // downwards like a loose spiral.
-  // Clearly asymmetrical.
+  // 03 — TALL TANGENT ELLIPSES
+  // Tall ellipses of different widths on the left
+  // and right that all touch in the middle line.
 
   else if (k === 3) {
 
-    var ra = 0.46 * (1 - 0.60 * v);
+    var side = j % 2 === 0 ? 1 : -1;
 
-    var rb = 0.22 * (1 - 0.30 * v);
+    var wd3 = 0.10 +
+      0.20 * Math.abs(Math.sin(j * 1.9 + 0.5));
 
-    var tilt = -0.30 * (1 - 0.5 * v);
+    var ht3 = 0.46 * (0.86 + 0.14 * Math.cos(j * 2.1));
 
-    var vx = ra * c;
-    var vy = rb * s;
+    x = side * wd3 * (1 + c);
 
-    x = vx * Math.cos(tilt) -
-      vy * Math.sin(tilt) +
-      (0.10 * v - 0.04);
-
-    y = vx * Math.sin(tilt) +
-      vy * Math.cos(tilt) +
-      (-0.30 + 0.60 * v);
+    y = ht3 * s;
 
   }
 
-  // 04 — DIAGONAL CHAIN
-  // Equal circles that overlap along a diagonal,
-  // like links of a chain.
+  // 04 — SOFT FLOWER
+  // Five rounded petals. Every layer is turned
+  // a little, so the petals interlock.
 
   else if (k === 4) {
 
-    x = q * 0.28 + 0.20 * c;
+    var fr = (0.50 + 0.50 * v) *
+      (1 + 0.20 * Math.cos(5 * t + j * 0.63));
 
-    y = q * 0.28 + 0.20 * s;
+    x = 0.40 * fr * c;
+
+    y = 0.40 * fr * s;
 
   }
 
-  // 05 — TANGENT CIRCLES
-  // Nested circles that all touch in one point
-  // on the right. Clearly asymmetrical.
+  // 05 — STACKED DISCS
+  // Wide flat discs lying above each other,
+  // thin at the top and thicker towards the bottom.
 
   else if (k === 5) {
 
-    var w = 0.12 + 0.88 * v;
+    x = 0.46 * (0.80 + 0.20 * v) * c;
 
-    x = 0.46 - 0.46 * w * (1 - c);
-
-    y = 0.46 * w * s;
+    y = q * 0.30 + (0.045 + 0.115 * v) * s;
 
   }
 
-  // 06 — INTERSECTING PLANES
-  // A fan of ellipses around the centre.
+  // 06 — TREFOIL KNOT
+  // A looping knot with an inner loop. Every layer
+  // is turned slightly, so the knots weave together.
 
   else if (k === 6) {
 
-    var angle = q * 1.2;
+    var kx = (s + 2 * Math.sin(2 * t)) / 3;
 
-    var px = 0.12 * c;
-    var py = 0.46 * s;
+    var ky = (c - 2 * Math.cos(2 * t)) / 3;
 
-    x = px * Math.cos(angle) -
-      py * Math.sin(angle);
+    var ksz = 0.55 + 0.45 * v;
 
-    y = px * Math.sin(angle) +
-      py * Math.cos(angle);
+    var kang = (j - 2) * 0.42;
+
+    x = 0.42 * ksz *
+      (kx * Math.cos(kang) - ky * Math.sin(kang));
+
+    y = 0.42 * ksz *
+      (kx * Math.sin(kang) + ky * Math.cos(kang));
 
   }
 
-  // 07 — FIGURE EIGHT
-  // Lemniscates, nested.
+  // 07 — LENS FAN
+  // Slim curved leaves that all start in one point
+  // on the left and meet again on the right, arching
+  // up and down like a fan of arcs.
 
   else if (k === 7) {
+
+    var thick = 0.07 + 0.05 * (1 - Math.abs(q));
+
+    x = -0.46 * c;
+
+    y = thick * s + 0.40 * q * s * s;
+
+  }
+
+  // 08 — FIGURE EIGHT
+  // Lemniscates, nested.
+
+  else if (k === 8) {
 
     x = 0.46 * s;
 
@@ -950,11 +978,27 @@ function bpGeometry(k, t, j) {
 
   }
 
-  // 08 — LISSAJOUS WEAVE
+  // 09 — RAINDROPS
+  // Nested drops that share one round bottom
+  // and rise to different heights. Asymmetrical.
+
+  else if (k === 9) {
+
+    var sz2 = 0.35 + 0.65 * v;
+
+    x = 0.30 * sz2 * s * (0.55 - 0.45 * c) +
+      q * 0.04;
+
+    y = -0.46 * sz2 * c +
+      0.46 * (1 - sz2);
+
+  }
+
+  // 10 — LISSAJOUS WEAVE
   // Phase-shifted resonance: the lines weave
   // through each other in a knot.
 
-  else if (k === 8) {
+  else if (k === 10) {
 
     x = 0.46 * Math.sin(2 * t + q * 0.7);
 
@@ -962,10 +1006,31 @@ function bpGeometry(k, t, j) {
 
   }
 
-  // 09 — CONCENTRIC SQUARES
+  // 11 — HOURGLASS
+  // Round lobes that cross each other in a soft X:
+  // a big lobe on top, a narrow one below.
+  // Asymmetrical.
+
+  else if (k === 11) {
+
+    var hw = 0.15 + 0.20 * v;
+
+    var hh = 0.46 * (0.78 + 0.22 * v);
+
+    // The top lobe is wide, the bottom lobe slim.
+
+    var lobe = 1 - 0.48 * c;
+
+    x = hw * lobe * Math.sin(2 * t);
+
+    y = hh * c;
+
+  }
+
+  // 12 — CONCENTRIC SQUARES
   // Rounded squares that alternate with diamonds.
 
-  else if (k === 9) {
+  else if (k === 12) {
 
     var sx =
       Math.sign(c) * Math.pow(Math.abs(c), 0.55);
@@ -988,35 +1053,11 @@ function bpGeometry(k, t, j) {
 
   }
 
-  // 10 — TILTED LOOPS
-  // Flat ellipses leaning alternately left and
-  // right, stacked and slightly shrinking.
-
-  else if (k === 10) {
-
-    var sz1 = 1 - 0.28 * v;
-
-    var tilt1 = (j % 2 === 0 ? -1 : 1) *
-      (0.38 - 0.10 * v);
-
-    var ex1 = 0.46 * sz1 * c;
-    var ey1 = 0.15 * sz1 * s;
-
-    x = ex1 * Math.cos(tilt1) -
-      ey1 * Math.sin(tilt1) +
-      q * 0.05;
-
-    y = ex1 * Math.sin(tilt1) +
-      ey1 * Math.cos(tilt1) +
-      q * 0.30;
-
-  }
-
-  // 11 — TWISTING RIBBON
+  // 13 — TWISTING RIBBON
   // Rings that seem to turn around a vertical
   // axis: wide, narrow, wide again.
 
-  else if (k === 11) {
+  else if (k === 13) {
 
     var turn = v * Math.PI * 1.4;
 
@@ -1029,41 +1070,63 @@ function bpGeometry(k, t, j) {
 
   }
 
-  // 12 — SPIRAL SWEEP
-  // Ellipses that rotate step by step while they
-  // slide diagonally and get smaller.
-  // Clearly asymmetrical.
+  // 14 — TANGENT CIRCLES
+  // Nested circles that all touch in one point
+  // on the right. Clearly asymmetrical.
 
-  else if (k === 12) {
+  else if (k === 14) {
 
-    var sz2 = 1 - 0.55 * v;
+    var w = 0.12 + 0.88 * v;
 
-    var tilt2 = -0.75 + v * 1.5;
+    x = 0.46 - 0.46 * w * (1 - c);
 
-    var ex2 = 0.46 * sz2 * c;
-    var ey2 = 0.16 * sz2 * s;
-
-    x = ex2 * Math.cos(tilt2) -
-      ey2 * Math.sin(tilt2) +
-      q * 0.10;
-
-    y = ex2 * Math.sin(tilt2) +
-      ey2 * Math.cos(tilt2) +
-      q * 0.28;
+    y = 0.46 * w * s;
 
   }
 
-  // 13 — TREFOIL
-  // Three-lobed rose, nested. Symmetrical.
+  // 15 — SWOOSH
+  // Slim ellipses that lean upwards and share
+  // their left end, each one reaching a bit
+  // further to the right. Asymmetrical.
+
+  else if (k === 15) {
+
+    var aS = 0.26 + 0.20 * v;
+
+    var bS = 0.065 + 0.095 * v;
+
+    var tiltS = -0.40 + 0.06 * v;
+
+    var exS = (-0.46 + aS) + aS * c;
+
+    var eyS = bS * s;
+
+    x = exS * Math.cos(tiltS) -
+      eyS * Math.sin(tiltS);
+
+    y = exS * Math.sin(tiltS) +
+      eyS * Math.cos(tiltS);
+
+  }
+
+  // 16 — AMOEBA BLOBS
+  // Soft, irregular, organic outlines. Every layer
+  // has its own slow wobble.
 
   else {
 
-    var rose = (0.55 + 0.45 * Math.cos(3 * t)) *
-      (0.40 + 0.60 * v);
+    var ph = j * 1.7;
 
-    x = 0.46 * rose * c;
+    var br = (0.55 + 0.45 * v) * (
+      1 +
+      0.16 * Math.sin(2 * t + ph) +
+      0.11 * Math.sin(3 * t + ph * 1.3 + 1.0) +
+      0.05 * Math.sin(5 * t + ph * 0.7)
+    );
 
-    y = 0.46 * rose * s;
+    x = 0.44 * br * c;
+
+    y = 0.40 * br * s;
 
   }
 
@@ -1097,9 +1160,9 @@ function bpPoint(t, j) {
     Math.sin(blend * Math.PI) *
     q * TRANSITION_TWIST;
 
-  var p = bpGeometry(bpWrap(a), t + twist, j);
+  var p = bpGeometry(bpShapeAt(a), t + twist, j);
 
-  var r = bpGeometry(bpWrap(a + 1), t + twist, j);
+  var r = bpGeometry(bpShapeAt(a + 1), t + twist, j);
 
   var x = bpMix(p.x, r.x, blend);
 
@@ -1746,6 +1809,76 @@ function bpMix(a, b, t) {
 function bpClamp(x, a, b) {
 
   return Math.max(a, Math.min(b, x));
+
+}
+
+// Returns the shape at a position in the endless
+// order. The order is built from shuffled rounds of
+// all shapes, so a shape only comes back after every
+// other shape has been shown, and never twice in a row.
+
+function bpShapeAt(n) {
+
+  if (bpSequence.length === 0) {
+
+    bpSequence.push(bpWrap(START_SHAPE));
+
+  }
+
+  while (bpSequence.length <= n + 1) {
+
+    var deck = [];
+
+    for (var i = 0; i < SHAPE_COUNT; i++) {
+
+      deck.push(i);
+
+    }
+
+    // Shuffle.
+
+    for (var i = deck.length - 1; i > 0; i--) {
+
+      var r = Math.floor(Math.random() * (i + 1));
+
+      var tmp = deck[i];
+
+      deck[i] = deck[r];
+
+      deck[r] = tmp;
+
+    }
+
+    var last = bpSequence[bpSequence.length - 1];
+
+    // The first shape of a new round must differ
+    // from the one before it.
+
+    if (deck[0] === last) {
+
+      var swap = 1 + Math.floor(Math.random() * (deck.length - 1));
+
+      var tmp2 = deck[0];
+
+      deck[0] = deck[swap];
+
+      deck[swap] = tmp2;
+
+    }
+
+    var firstRound = bpSequence.length === 1;
+
+    for (var i = 0; i < deck.length; i++) {
+
+      if (firstRound && deck[i] === bpSequence[0]) continue;
+
+      bpSequence.push(deck[i]);
+
+    }
+
+  }
+
+  return bpSequence[Math.max(0, n)];
 
 }
 
