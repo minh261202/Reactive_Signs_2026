@@ -168,7 +168,7 @@ function keyPressed() {
 function mousePressed() {
   if (!gmap) return;
   // plant new mycelium where you click
-  const b = toSheet(mouseX, mouseY);
+  const b = toSheet(poster.position.x, poster.position.y);
   idleFrames = 0;
   for (let k = 0; k < 3; k++) addTip(b.x, b.y, random(TWO_PI), random(8, 14));
 }
@@ -468,7 +468,7 @@ function updatePeople() {
     }
   } else {
     // no tracker: the mouse is the visitor
-    now.push({ x: mouseX, y: mouseY, mouse: true });
+    now.push({ x: poster.position.x, y: poster.position.y, mouse: true });
   }
   for (const p of now) {
     let best = null, bd = (120 * U) ** 2;
