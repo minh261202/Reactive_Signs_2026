@@ -6,7 +6,7 @@
 //         the grid is revealed by the roots, more clearly the more they grow.
 //         The grid flows toward you (faster the more you move), so its rings
 //         of light travel through the roots; while you move, roots on every
-//         other tile brighten too, a checkerboard. Left/right and up/down turn
+//         other tile brighten too, a checkerboard. Left/right turns
 //         the camera, so the vanishing point swings across the screen.
 // (Based on Team 2's "Mycelium 3D"; the earlier Team 12 sketch is in
 //  "sketch before room.js".)
@@ -28,7 +28,7 @@
 //   walking by     -> roots sprout and race along the wall strip in front of you,
 //                     more the faster and closer you walk
 //   standing still -> thick roots sprout at eye height in front of you
-//   left / right   -> the room turns;  coming close -> it tilts and zooms in
+//   left / right   -> the room turns;  coming close -> it zooms in (no tilt)
 //   up / down      -> toward the top the room stretches deeper, toward the
 //                     bottom it gets shallower
 //   a second person comes in -> the roots dissolve into spores and it starts again
@@ -95,6 +95,8 @@ const ROOM_CHECK_WAKE = 25;  // movement speed at which the checkerboard is full
 const REVEAL_WIDTH = 7;      // how wide a grid line is: roots this close (px) light up
 const REVEAL_DIM = 0.22;     // brightness of roots between the lines (1 = no difference)
 const REVEAL_CHECK = 0.35;   // how much roots on the checkerboard tiles brighten while you move
+const PULSE_WIDTH = 16;      // how soft the rings of light running through the roots are (px, bigger = smoother)
+const GLOW_STEPS = 16;       // brightness steps of the light (more = smoother fades, a little slower)
 const GRID_PULL = 0.85;      // how strongly roots are drawn to grow along the grid lines
 
 // ── state ──
@@ -143,7 +145,6 @@ let roomCheck = 0;           // 0 = grid only, 1 = full checkerboard
 
 async function setup() {
   createPosterCanvas();
-  if (MAP_SOURCE === 'photo') mapImg = await loadImage('images/mycelium-map.jpg');
   build();
 }
 
@@ -243,15 +244,16 @@ function updateCamera() {
   const life = camLife;
 
   // far things shift with the viewer, near things against: real parallax.
-  // Up/down tilts the view, and the top zooms in.
-  // On top of that the breath: drift in on the in-breath, nod, sway and roll.
-  const yaw = -px * CAM_YAW + life * CAM_BREATH_SWAY * 2 * sway;
-  const pitch = -py * CAM_PITCH + life * CAM_BREATH_SWAY * br;
+  // The room only turns left/right, never up/down; the top zooms in.
+  // On top of that the breath: drift in on the in-breath, sway and roll.
+  // reversed: the room turns the same way the cursor / visitor moves
+  const yaw = px * CAM_YAW + life * CAM_BREATH_SWAY * 2 * sway;
+  const pitch = 0;
   const roll = life * CAM_BREATH_ROLL * sin(camPhase * 0.5 + 1.3);
   dolly = life * CAM_BREATH_DOLLY * U * (0.5 + 0.5 * br);
-  zoom = map(py, -1, 1, ZOOM_TOP, ZOOM_BOTTOM);
-  // top: deeper, bottom: shallower (smoothly in between, through 1 in the middle)
-  depth = py < 0 ? lerp(1, DEPTH_TOP, -py) : lerp(1, DEPTH_BOTTOM, py);
+  zoom = map(-py, -1, 1, ZOOM_TOP, ZOOM_BOTTOM);
+  // reversed: bottom zooms in and goes deeper, top zooms out and gets shallower
+  depth = py > 0 ? lerp(1, DEPTH_TOP, py) : lerp(1, DEPTH_BOTTOM, -py);
   cosY = cos(yaw); sinY = sin(yaw);
   cosP = cos(pitch); sinP = sin(pitch);
   cosR = cos(roll); sinR = sin(roll);
@@ -529,7 +531,6 @@ function wake() {
 // height in front of you: the longer you stand, the thicker.
 function walkGrow() {
   if (sporing) return;
-  const someone = trackerOn();
   for (const p of people) {
     // walking
     const pace = constrain(p.speed / WALK_FULL, 0, 1);
@@ -539,8 +540,8 @@ function walkGrow() {
       wake();
     }
 
-    // standing still (with the mouse: only while it is not idle)
-    if (p.dwell < DWELL_START || (isIdle && !someone)) continue;
+    // standing still (a resting mouse counts too, however long it rests)
+    if (p.dwell < DWELL_START) continue;
     const held = p.dwell - DWELL_START;
     const sx = p.ax, sy = EYE_Y * height;
     // a soft ring that grows while roots sprout, so the visitor sees it working
@@ -740,10 +741,11 @@ function drawRoots() {
     const shade = near < 0.35 ? 0 : near < 0.7 ? 1 : 2; // far, middle, near
     // on a grid line it lights up: that is how the grid shows
     gridAt((segs[i] + segs[i + 3]) / 2, (segs[i + 1] + segs[i + 4]) / 2, (z0 + z1) / 2, roomScroll);
-    const lw = REVEAL_WIDTH * U;
-    let lit = max(Math.exp(-((GR.across / lw) ** 2)), Math.exp(-((GR.along / lw) ** 2)));
+    const lw = REVEAL_WIDTH * U, pw = PULSE_WIDTH * U;
+    // the moving rings get a soft, wide edge, so the light glides along the roots
+    let lit = max(Math.exp(-((GR.across / lw) ** 2)), Math.exp(-((GR.along / pw) ** 2)));
     if (GR.even) lit = max(lit, roomCheck * REVEAL_CHECK);
-    const glow = min(4, round(lit * 4));            // 0 dim .. 4 on a line
+    const glow = min(GLOW_STEPS, round(lit * GLOW_STEPS)); // 0 dim .. GLOW_STEPS on a line
     const key = glow * 1000 + shade * 100 + wi;
 
     let path = paths.get(key);
@@ -758,7 +760,7 @@ function drawRoots() {
   for (const [key, path] of paths) {
     const glow = floor(key / 1000), shade = floor(key / 100) % 10, wi = key % 100;
     // far roots dimmer, near roots pure white; between the grid lines dim
-    const g = round([150, 205, 255][shade] * lerp(REVEAL_DIM, 1, glow / 4));
+    const g = round([150, 205, 255][shade] * lerp(REVEAL_DIM, 1, glow / GLOW_STEPS));
     ctx.strokeStyle = `rgb(${g},${g},${g})`;
     ctx.lineWidth = max(0.4, wi / 2);
     ctx.stroke(path);
