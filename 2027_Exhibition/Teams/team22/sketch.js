@@ -198,7 +198,7 @@ async function setup() {
   createPosterCanvas();
   // if the photo is missing, carry on without it (falls back to the lightning map)
   if (MAP_SOURCE === 'photo') {
-    try { mapImg = await loadImage('images/mycelium-map.jpg'); } catch (e) { mapImg = null; }
+    
   }
   build();
 }
