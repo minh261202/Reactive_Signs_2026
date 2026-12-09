@@ -153,7 +153,7 @@ let startFrame = 0;
 
 async function setup() {
   createPosterCanvas();
-  if (MAP_SOURCE === 'photo') mapImg = await loadImage('images/mycelium-map.jpg');
+ 
   build();
 }
 

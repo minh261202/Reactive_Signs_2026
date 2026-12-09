@@ -13,11 +13,8 @@
 //         feathery side shoots (motion idea from " -4.gif").
 // Motion trails: the faster the visitor moves, the longer everything smears,
 // white fading into black (motion idea from " -2.gif").
-// Life cycle: every root lives only a while (ROOT_LIFETIME, cords longer),
-// then fades away dot by dot, and after a while (REGROW_DELAY) the nearest
-// living roots branch out and grow back into the gap, so the
-// colony keeps renewing itself. (Set LIFE_TIME to a number of seconds to also
-// let it all dissolve into spores now and then and start again.)
+// Life cycle: after a while (LIFE_TIME) the roots dissolve into spores that
+// swirl off down the hall into the distance; then it all grows again from the start.
 // People: the RealSense hangs above the room, so it sees where you are along
 // the screen and how close you stand (mouse when no camera runs).
 // Growth: like a real colony, everything starts from one point (START_X/Y)
@@ -36,8 +33,8 @@
 // Click: the nearest roots branch toward the click.   Keys:  R = restart   S = save PNG
 
 // ── settings ──
-const BREATH_BASE = 0.2;    // calm breathing speed
-const BREATH_MOUSE = 0.004;  // how much movement speeds up the breathing
+const BREATH_BASE = 0.0001;    // calm breathing speed
+const BREATH_MOUSE = 0.00004;  // how much movement speeds up the breathing
 const CAM_YAW = 0.32;        // how far the camera turns left/right (radians)
 const CAM_PITCH = 0.2;       // how far the camera turns up/down (radians)
 const FOCAL = 900;           // the lens the roots' corridor shape is built for
@@ -68,14 +65,6 @@ const BRANCH_MIN = 0.55;     // smallest branching angle (radians, ~30°)
 const BRANCH_MAX = 1.15;     // largest branching angle (radians, ~65°)
 const CORD_THICKEN = 1.2;    // how much older, thick roots swell into cords (0 = never)
 const CORD_TIME = 40;        // seconds until a root has fully thickened
-// roots die back and grow again: each root fades away after a while, and new
-// roots keep growing into the gaps, so the colony renews itself
-const ROOT_LIFETIME = 45;    // seconds a thin root lives (each one a bit more or less)
-const CORD_LIFE = 2;         // how much longer thick roots and cords live (2 = up to three times as long)
-const ROOT_FADE = 6;         // seconds a dying root takes to fade away
-const REGROW_DELAY = 8;      // seconds after a root has gone before roots grow back into its place
-const REGROW_RATE = 0.6;     // new roots per frame growing back into empty places
-const REGROW_TIPS = 150;     // most roots growing back at once
 const MAX_TIPS = 500;        // max growing mycelium tips at once
 const MAP_STEER = 0.9;       // how strongly strands follow the hidden photo
 const FEATHER = 0.18;        // chance per step that a thin end grows a feather shoot
@@ -84,8 +73,8 @@ const ROOT_BREATH = 14;      // how far the roots rise and sink with the breath
 const ROOT_THICK = 2;        // how wide the clouds of points around each root are
 // point cloud: every root is drawn as a scatter of dots, no lines
 const POINT_SIZE = 3.2;      // size of one dot up close (px)
-const POINT_DENSITY = 0.6;   // dots per pixel of root width (more = denser clouds)
-const POINT_MAX = 6;         // most dots per root piece (keeps drawing fast)
+const POINT_DENSITY = 1.2;   // dots per pixel of root width (more = denser clouds)
+const POINT_MAX = 12;        // most dots per root piece (keeps drawing fast)
 const POINT_SPREAD = 3.0;    // how far the dots scatter around the root (times its width)
 const MAX_SEGS = 60000;      // max root segments (keeps drawing fast)
 const TRAIL_CALM = 255;      // background alpha when calm (255 = no trails)
@@ -99,7 +88,7 @@ const IDLE_DRIFT = 0.75;     // how far the idle camera wanders (0..1)
 const MAP_SOURCE = 'photo'; // growth map: 'photo' (images/mycelium-map.jpg) or 'lightning'
 const BOLTS = 3;             // lightning bolts in the growth map
 // life cycle: the roots grow, turn into spores that fly off down the hall, then it all starts again
-const LIFE_TIME = Infinity;  // seconds before everything turns into spores (Infinity = never: the roots renew themselves)
+const LIFE_TIME = 90;        // seconds the roots grow before they turn into spores
 const ROOT_DISSOLVE = 2.5;   // seconds the roots take to dissolve into spores
 const SPORE_COUNT = 1800;    // how many spores the roots break into
 const SPORE_TIME = 9;        // seconds the spores fly before everything starts again
@@ -145,14 +134,7 @@ const M = 300;               // growth area beyond the screen, so the roots reac
 const R_RIM = 1.15;          // where the corridor ends near you and flares out flat past the screen's edge
 let segs = new Float32Array(MAX_SEGS * 7); // root segments in 3D: x0 y0 z0 x1 y1 z1 width
 let segCount = 0;
-const segBorn = new Float64Array(MAX_SEGS); // when each segment grew (ms), so old roots can thicken
-const segDie = new Float64Array(MAX_SEGS);  // when each segment starts to fade away (ms)
-const segGX = new Float32Array(MAX_SEGS);   // its end in the growth grid, to free its cells once it is gone
-const segGY = new Float32Array(MAX_SEGS);
-const segId = new Int32Array(MAX_SEGS);     // the tip that grew it
-const segSeed = new Float32Array(MAX_SEGS); // fixed seed for its dots, so they stay put
-let lastCull = 0;            // when dead roots were last cleared away (ms)
-let gaps = [];               // places where roots died, waiting to be grown back into
+const segBorn = new Float32Array(MAX_SEGS); // when each segment grew (ms), so old roots can thicken
 let rootAlpha = 1;           // fades the roots out before a restart
 let ox = 0, oy = 0;          // the colony's start point (growth-grid coordinates)
 const CELL = 5;
@@ -171,7 +153,7 @@ let startFrame = 0;
 
 async function setup() {
   createPosterCanvas();
-  if (MAP_SOURCE === 'photo') mapImg = await loadImage('images/mycelium-map.jpg');
+ 
   build();
 }
 
@@ -330,7 +312,6 @@ function startMycelium() {
   grid = new Int32Array(cols * rows).fill(0);
   tips = [];
   anchors = [];
-  gaps = [];
   totalSteps = 0;
   idleFrames = 0;
   startFrame = frameCount;
@@ -348,7 +329,7 @@ function startMycelium() {
     const a = turn + (k / START_HYPHAE) * TWO_PI + random(-0.25, 0.25);
     addTip(ox, oy, a, random(5, 9));
   }
-  anchors.push({ x: ox, y: oy, a: turn, w: 8, die: Infinity }); // the start point never dies, so it can always regrow
+  anchors.push({ x: ox, y: oy, a: turn, w: 8 });
 }
 
 // a new root, branching off the existing root nearest to (x, y) and heading
@@ -540,9 +521,8 @@ function walkGrow() {
 
 function growMycelium() {
   if (sporing) return;
-  cullDeadRoots();
   // old enough, or everything has stopped growing: the roots turn into spores
-  if (tips.length === 0 && segCount === 0) idleFrames++; // only if nothing is left at all
+  if (tips.length === 0) idleFrames++;
   if (idleFrames > 240 || millis() - lifeStart > LIFE_TIME * 1000) {
     releaseSpores();
     return;
@@ -556,8 +536,10 @@ function growMycelium() {
 
   // keep the network alive: new side shoots sprout from existing strands
   // (preferring bright parts of the photo) until the screen is full
-  // full only counts living roots: as old ones die, new ones grow again
-  const full = segCount > MAX_SEGS * 0.85;
+  const full =
+    totalSteps > (bw * bh) / 30 ||
+    segCount > MAX_SEGS * 0.85 ||
+    frameCount - startFrame > 60 * 120;
   // slow at the start of a life, faster and faster with time
   const ramp = lerp(GROW_START, GROW_END, Math.pow(min(1, (millis() - lifeStart) / (GROW_RAMP * 1000)), GROW_CURVE));
   if (!full && tips.length < 40 && anchors.length > 0 && random() < ramp / GROW_END) {
@@ -568,21 +550,6 @@ function growMycelium() {
     }
     const side = random() < 0.5 ? -1 : 1;
     addTip(an.x, an.y, an.a + side * random(BRANCH_MIN, BRANCH_MAX), max(1.5, an.w * 0.6));
-  }
-
-  // roots grow back with time: a while after a root has died, the nearest
-  // living root branches out into the empty place again
-  if (!full && gaps.length) {
-    const now = millis();
-    for (let born = REGROW_RATE * (ramp / GROW_END + 0.5); born > 0; born -= 1) {
-      if (random() >= born || tips.length >= REGROW_TIPS) break;
-      const gi = floor(random(gaps.length));
-      const g = gaps[gi];
-      if (now < g.at) continue;                       // not yet
-      gaps[gi] = gaps[gaps.length - 1];
-      gaps.pop();
-      branchToward(g.x, g.y, random(2, 5));
-    }
   }
 
   for (let i = tips.length - 1; i >= 0; i--) {
@@ -658,7 +625,7 @@ function growTip(t, target) {
   const owner = grid[cy * cols + cx];
   const fused = t.steps > 10 && owner !== 0 && owner !== t.id && random() < 0.5;
 
-  if (!drawSegment(t.x, t.y, nx, ny, t.w, t.id)) return false;
+  if (!drawSegment(t.x, t.y, nx, ny, t.w)) return false;
   markGrid(nx, ny, t.w, t.id);
 
   t.x = nx;
@@ -671,7 +638,7 @@ function growTip(t, target) {
   // feather shoots are short and do not branch further
   if (t.feather) return t.steps < t.life;
 
-  if (t.steps % 8 === 0) anchors.push({ x: t.x, y: t.y, a: t.a, w: t.w, die: millis() + rootLife(t.w) });
+  if (t.steps % 8 === 0) anchors.push({ x: t.x, y: t.y, a: t.a, w: t.w });
 
   // strands starve in the dark parts of the photo
   const here = mapAt(t.x, t.y);
@@ -733,7 +700,7 @@ function toWorld(x, y) {
 }
 
 // store one root segment in 3D; returns false when the store is full
-function drawSegment(x0, y0, x1, y1, w, id = 0) {
+function drawSegment(x0, y0, x1, y1, w) {
   if (segCount >= MAX_SEGS) return false;
   const i = segCount * 7;
   toWorld(x0, y0);
@@ -742,48 +709,8 @@ function drawSegment(x0, y0, x1, y1, w, id = 0) {
   segs[i + 3] = W.x; segs[i + 4] = W.y; segs[i + 5] = W.z;
   segs[i + 6] = w;
   segBorn[segCount] = millis();
-  segDie[segCount] = millis() + rootLife(w);
-  segGX[segCount] = x1; segGY[segCount] = y1;
-  segId[segCount] = id;
-  segSeed[segCount] = random(100000);
   segCount++;
   return true;
-}
-
-// how long a root of width w lives (ms): thin hyphae die young, cords last
-function rootLife(w) {
-  return ROOT_LIFETIME * 1000 * random(0.6, 1.4) * (1 + CORD_LIFE * min(1, w / 8));
-}
-
-// every second: clear away roots that have faded out, free their cells in the
-// growth grid so new roots can grow there again, and drop dead branch points
-function cullDeadRoots() {
-  const now = millis();
-  if (now - lastCull < 1000) return;
-  lastCull = now;
-  const gone = ROOT_FADE * 1000;
-  let n = 0;
-  for (let k = 0; k < segCount; k++) {
-    if (now > segDie[k] + gone) {                   // faded out: drop it, and remember the place
-      if (gaps.length < 600 && random() < 0.08) {
-        gaps.push({ x: segGX[k], y: segGY[k], at: now + REGROW_DELAY * 1000 * random(0.5, 1.5) });
-      }
-      continue;
-    }
-    if (n !== k) {
-      segs.copyWithin(n * 7, k * 7, k * 7 + 7);
-      segBorn[n] = segBorn[k]; segDie[n] = segDie[k];
-      segGX[n] = segGX[k]; segGY[n] = segGY[k];
-      segId[n] = segId[k]; segSeed[n] = segSeed[k];
-    }
-    n++;
-  }
-  if (n === segCount) return;                       // nothing died
-  segCount = n;
-  grid.fill(0);
-  for (let k = 0; k < segCount; k++) markGrid(segGX[k], segGY[k], segs[k * 7 + 6], segId[k]);
-  for (const t of tips) markGrid(t.x, t.y, t.w, t.id);
-  anchors = anchors.filter((an) => now < an.die);
 }
 
 // draw every root as a cloud of dots in perspective. The dots of each piece
@@ -817,11 +744,7 @@ function drawRoots() {
     const w = segs[i + 6] * cord * sm * ROOT_THICK;  // near roots look thicker
     const near = sm / zoom;                         // 1 = at the screen, small = deep in the corridor
     // a smooth gradient into the dark: evenly spaced in brightness, not in depth
-    // a dying root fades into the dark and loses its dots one by one
-    const fade = constrain(1 - (now - segDie[k]) / (ROOT_FADE * 1000), 0, 1);
-    if (fade <= 0) continue;
-    const bright = lerp(HALL_END, 255, Math.pow(constrain(near, 0, 1), HALL_FADE)) * fade;
-    const shade = round((bright / 255) * (HALL_STEPS - 1)); // 0 dark .. bright
+    const shade = round(Math.pow(constrain(near, 0, 1), HALL_FADE) * (HALL_STEPS - 1)); // 0 dark .. bright
     const size = max(0.5, POINT_SIZE * Math.sqrt(sm)); // near dots a little bigger
     const si = min(99, round(size * 4));            // size in quarter pixels
     const key = shade * 100 + si;
@@ -832,10 +755,10 @@ function drawRoots() {
     const dx = x1 - x0, dy = y1 - y0;
     const len = Math.hypot(dx, dy) || 1;
     const nx = -dy / len, ny = dx / len;
-    const n = round(constrain(round(w * POINT_DENSITY), 1, POINT_MAX) * Math.sqrt(fade));
+    const n = constrain(round(w * POINT_DENSITY), 1, POINT_MAX);
     const half = size / 2;
     for (let j = 0; j < n; j++) {
-      const seed = segSeed[k] + j * 5;
+      const seed = k * 17 + j * 5;
       const u = hash(seed);
       // denser near the middle of the root, thinning out to the sides
       const v = (hash(seed + 1) + hash(seed + 2) - 1) * w * POINT_SPREAD;
@@ -847,7 +770,7 @@ function drawRoots() {
   ctx.globalAlpha = rootAlpha;
   for (const [key, path] of paths) {
     const shade = floor(key / 100), si = key % 100;
-    const g = round((255 * shade) / (HALL_STEPS - 1)); // deep in the hall dark, near dots pure white, dying ones fading
+    const g = round(lerp(HALL_END, 255, shade / (HALL_STEPS - 1))); // deep in the hall dark, near dots pure white
     ctx.fillStyle = `rgb(${g},${g},${g})`;
     ctx.fill(path);
   }
