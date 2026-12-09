@@ -1,17 +1,11 @@
-// MYCELIUM ROOM — black & white, the mycelium inside an endless living room
-// Room:   (after the screen recording in this folder) a corridor of nested
-//         frames running deep into a vanishing point. The room itself is
-//         never drawn: its grid of tiles only shows where roots lie on it.
-//         Roots on a grid line light up, roots between the lines stay dim, so
-//         the grid is revealed by the roots, more clearly the more they grow.
-//         The grid flows toward you (faster the more you move), so its rings
-//         of light travel through the roots; while you move, roots on every
-//         other tile brighten too, a checkerboard. Left/right turns
-//         the camera, so the vanishing point swings across the screen.
-// (Based on Team 2's "Mycelium 3D"; the earlier Team 12 sketch is in
-//  "sketch before room.js".)
-// Roots:  3D mycelium growing along the walls of the room, from right next to
-//         you deep down the corridor, and drawn to the grid's lines
+// MYCELIUM POINT CLOUD — black & white, the roots drawn only as clouds of points
+// (Team 21's sketch, with every root broken up into a scatter of dots)
+// (Based on Team 2's "Mycelium 3D", by way of Team 13.)
+// Roots:  3D mycelium growing in the shape of a corridor running deep into a
+//         vanishing point, from right next to you deep into the distance. The
+//         corridor itself is never drawn: only the roots show its shape.
+//         The camera only turns left/right, so the vanishing point swings
+//         sideways across the screen; up makes the room bigger, back smaller
 //         (redrawn in perspective every frame). A hidden growth map steers
 //         it: freshly generated lightning bolts (new ones every restart), or
 //         the photo images/mycelium-map.jpg (see MAP_SOURCE). Strands seek the
@@ -22,41 +16,67 @@
 // Life cycle: after a while (LIFE_TIME) the roots dissolve into spores that
 // swirl off down the hall into the distance; then it all grows again from the start.
 // People: the RealSense hangs above the room, so it sees where you are along
-// the screen and how close you stand. Each blob it sends is one person; with
-// no blobs, poster.position is the visitor: the RealSense's /position while
-// OSC messages arrive, the mouse when they stop (after 2 s).
-//   walking by     -> roots sprout and race along the wall strip in front of you,
-//                     more the faster and closer you walk
-//   standing still -> thick roots sprout at eye height in front of you
-//   left / right   -> the room turns;  coming close -> it zooms in (no tilt)
-//   up / down      -> toward the top the room stretches deeper, toward the
-//                     bottom it gets shallower
-//   a second person comes in -> the roots dissolve into spores and it starts again
+// the screen and how close you stand (mouse when no camera runs).
+// Growth: like a real colony, everything starts from one point (START_X/Y)
+//   and spreads outward: tips grow at a steady pace, branch behind the tip at
+//   30–65°, turn away from roots already there (so they fan out), sometimes
+//   fuse into them, and old thick roots slowly swell into cords. Nothing
+//   appears out of nowhere: every new root branches off an existing one.
+//   walking by     -> the roots nearest the wall strip in front of you branch
+//                     toward you, more the faster and closer you walk
+//   standing still -> roots near you branch toward eye height in front of you,
+//                     thicker the longer you stand (a resting mouse too)
+//   left / right   -> the room turns (no tilting up or down)
+//   up / back      -> the room gets bigger, the lens narrows / the room gets
+//                     smaller, the lens widens (more spatial) and the roots grow much faster
 // When nobody moves for a while, the camera drifts slowly by itself.
-// Click to plant new mycelium.   Keys:  R = restart   S = save PNG
+// Click: the nearest roots branch toward the click.   Keys:  R = restart   S = save PNG
 
 // ── settings ──
-const BREATH_BASE = 0.2;    // calm breathing speed
-const BREATH_MOUSE = 0.004;  // how much movement speeds up the breathing
+const BREATH_BASE = 0.0001;    // calm breathing speed
+const BREATH_MOUSE = 0.00004;  // how much movement speeds up the breathing
 const CAM_YAW = 0.32;        // how far the camera turns left/right (radians)
 const CAM_PITCH = 0.2;       // how far the camera turns up/down (radians)
-const FOCAL = 900;           // camera lens: smaller = stronger perspective
-const ZOOM_TOP = 1.35;       // zoom when the visitor is at the top (zoomed in)
-const ZOOM_BOTTOM = 0.95;    // zoom when the visitor is at the bottom (zoomed out)
-const DEPTH_TOP = 2.2;       // how much deeper the room looks with the cursor at the top
-const DEPTH_BOTTOM = 0.45;   // how shallow it looks with the cursor at the bottom (1 = normal)
+const FOCAL = 900;           // the lens the roots' corridor shape is built for
+const FOCAL_NEAR = 1500;     // lens with the cursor up / visitor close: long, narrow, flatter
+const FOCAL_FAR = 550;       // lens with the cursor back / visitor far: wide, deep, more spatial
+const GROW_UP = 1;           // how many times faster the roots grow with the cursor up / visitor close
+const GROW_BACK = 6;         // and with the cursor down / visitor far (much faster)
+// over a life the growth speeds up: slow at the start, faster and faster
+const GROW_START = 0.15;     // growth speed at the start of a life (times normal)
+const GROW_END = 2.5;        // growth speed once it has fully sped up (times normal)
+const GROW_RAMP = 70;        // seconds it takes to speed up fully
+const GROW_CURVE = 2;        // shape of the speed-up (1 = even, 2 = stays slow longer, then rushes)
+const ZOOM_TOP = 1.6;        // room size with the cursor up / visitor close (bigger)
+const ZOOM_BOTTOM = 0.7;     // room size with the cursor back / visitor far (smaller)
 const CAM_BREATH_RATE = 0.035; // breaths of the camera (phase per frame at full movement)
 const CAM_BREATH_DOLLY = 70; // how far the camera moves in and out with each breath
 const CAM_BREATH_SWAY = 0.035; // how much the camera sways and nods (radians)
 const CAM_BREATH_ROLL = 0.025; // how much the camera rolls (radians)
 const CAM_BREATH_WAKE = 6;   // movement speed at which the camera breathes fully
-const GROW_SPEED = 0.1;      // 0..1, how fast the mycelium grows on its own
+const GROW_SPEED = 0.5;      // steps per frame a hypha tip grows on its own (steady, like a real colony)
+// realistic growth: one colony from one point
+const START_X = 0.5;         // where the colony starts, part of the screen width (0.5 = middle)
+const START_Y = 0.5;         // and of the height (0.5, 0.5 = deep in the vanishing point)
+const START_HYPHAE = 7;      // first hyphae radiating out of the start point
+const RADIAL = 0.035;        // how strongly hyphae keep growing outward, away from the start point
+const AVOID = 1.2;           // how strongly hyphae turn away from other roots (they spread out, not crowd)
+const BRANCH_MIN = 0.55;     // smallest branching angle (radians, ~30°)
+const BRANCH_MAX = 1.15;     // largest branching angle (radians, ~65°)
+const CORD_THICKEN = 1.2;    // how much older, thick roots swell into cords (0 = never)
+const CORD_TIME = 40;        // seconds until a root has fully thickened
 const MAX_TIPS = 500;        // max growing mycelium tips at once
 const MAP_STEER = 0.9;       // how strongly strands follow the hidden photo
 const FEATHER = 0.18;        // chance per step that a thin end grows a feather shoot
 const ROOT_INSET = 0.96;     // how close the roots lie to the walls (1 = on the wall, smaller = further in)
 const ROOT_BREATH = 14;      // how far the roots rise and sink with the breath
-const MAX_SEGS = 40000;      // max root segments (keeps drawing fast)
+const ROOT_THICK = 2;        // how wide the clouds of points around each root are
+// point cloud: every root is drawn as a scatter of dots, no lines
+const POINT_SIZE = 3.2;      // size of one dot up close (px)
+const POINT_DENSITY = 1.2;   // dots per pixel of root width (more = denser clouds)
+const POINT_MAX = 12;        // most dots per root piece (keeps drawing fast)
+const POINT_SPREAD = 3.0;    // how far the dots scatter around the root (times its width)
+const MAX_SEGS = 60000;      // max root segments (keeps drawing fast)
 const TRAIL_CALM = 255;      // background alpha when calm (255 = no trails)
 const TRAIL_FAST = 150;      // background alpha when moving fast (lower = longer trails)
 const BG = [0, 0, 0];        // black: white trails fade into it
@@ -74,9 +94,6 @@ const SPORE_COUNT = 1800;    // how many spores the roots break into
 const SPORE_TIME = 9;        // seconds the spores fly before everything starts again
 const SPORE_PULL = 0.35;     // how hard the hall pulls the spores into the distance
 const SPORE_SIZE = 2.2;      // size of a spore up close (px)
-// a second person
-const SECOND_HOLD = 600;     // ms a second person must be there before the roots are cleared
-const SECOND_REARM = 2000;   // ms with fewer than two people before it can happen again
 // people (RealSense above the room; without it the mouse is one person)
 const NEAR_IS_TOP = true;    // the camera's top edge is the side next to the screen (false = bottom edge)
 const FLIP_X = false;        // extra left/right mirror; the tracker already flips its image, so leave off
@@ -85,19 +102,11 @@ const WALK_COLUMN = 90;      // half width (px) of the strip in front of a perso
 const WALK_SPROUT = 0.6;     // new shoots per frame a person sprouts when walking at full speed
 const WALK_FULL = 10;        // walking speed (px per frame) that counts as full speed
 const EYE_Y = 0.35;          // where a standing person's roots sprout (part of the height from the top)
-// room
-const ROOM_DEPTH = 10000;    // how far the corridor runs into the distance
-const ROOM_CELL = 80;        // size of one wall tile
-const ROOM_FLOW = 0.6;       // how fast the walls flow toward you when calm
-const ROOM_FLOW_MOVE = 0.25; // extra flow for every bit of movement
-const ROOM_CHECK_WAKE = 25;  // movement speed at which the checkerboard is fully there
-// the grid, revealed only by the roots
-const REVEAL_WIDTH = 7;      // how wide a grid line is: roots this close (px) light up
-const REVEAL_DIM = 0.22;     // brightness of roots between the lines (1 = no difference)
-const REVEAL_CHECK = 0.35;   // how much roots on the checkerboard tiles brighten while you move
-const PULSE_WIDTH = 16;      // how soft the rings of light running through the roots are (px, bigger = smoother)
-const GLOW_STEPS = 16;       // brightness steps of the light (more = smoother fades, a little slower)
-const GRID_PULL = 0.85;      // how strongly roots are drawn to grow along the grid lines
+// the corridor shape the roots grow in (never drawn)
+const ROOM_DEPTH = 10000;    // how far the roots reach into the distance
+const HALL_END = 70;         // brightness of the roots at the end of the hall (0 = black, 255 = white)
+const HALL_FADE = 1.1;       // how quickly the roots darken into the hall (bigger = darker sooner)
+const HALL_STEPS = 48;       // steps of the gradient from the dark end of the hall to the front (more = smoother)
 
 // ── state ──
 let mapImg;                  // hidden growth map
@@ -109,12 +118,10 @@ let lastMove = 0;            // time of the visitor's last movement
 let idleBlend = 0;           // 0 = visitor steers the camera, 1 = camera drifts alone
 let isIdle = false;
 let people = [];             // everyone the camera sees: x, closeness, speed, how long standing
-let crowdSince = 0;          // when a second person came in (ms), 0 = fewer than two
-let loneSince = 0;           // when it went back to fewer than two (ms)
-let crowdArmed = true;       // false after a clear, until people have been alone a while
 let U = 1;                   // world unit, scales with the canvas
 let zoom = 1;                // current camera zoom (follows the visitor's height)
-let depth = 1;               // how stretched the room's depth is (follows the visitor's height)
+let focal = FOCAL;           // current lens (follows the visitor's height)
+let growBoost = 1;           // how much faster the roots grow right now (follows the visitor's height)
 let cosY = 1, sinY = 0, cosP = 1, sinP = 0, cosR = 1, sinR = 0;
 let camPhase = 0;            // the camera's own breath, only advances while the visitor moves
 let camLife = 0;             // 0..1, how strongly the camera breathes right now
@@ -123,10 +130,13 @@ const P = { x: 0, y: 0, s: 1 }; // result of project()
 let sheet;                   // screen transform of the depth z = 0 (to map the mouse onto the roots)
 
 let bw = 0, bh = 0;          // size of the growth area (screen plus a border)
-const M = 90;                // extra border, so turning the camera never shows an edge
+const M = 300;               // growth area beyond the screen, so the roots reach past its border
+const R_RIM = 1.15;          // where the corridor ends near you and flares out flat past the screen's edge
 let segs = new Float32Array(MAX_SEGS * 7); // root segments in 3D: x0 y0 z0 x1 y1 z1 width
 let segCount = 0;
+const segBorn = new Float32Array(MAX_SEGS); // when each segment grew (ms), so old roots can thicken
 let rootAlpha = 1;           // fades the roots out before a restart
+let ox = 0, oy = 0;          // the colony's start point (growth-grid coordinates)
 const CELL = 5;
 let grid, cols, rows;
 let tips = [];
@@ -139,12 +149,11 @@ let sporing = false;         // true while the roots fly off as spores
 let sporeStart = 0;          // when the spores were released (ms)
 let spores = [];
 let startFrame = 0;
-let roomScroll = 0;          // how far the room has flowed toward the viewer
-let roomCheck = 0;           // 0 = grid only, 1 = full checkerboard
 
 
 async function setup() {
   createPosterCanvas();
+  if (MAP_SOURCE === 'photo') mapImg = await loadImage('images/mycelium-map.jpg');
   build();
 }
 
@@ -168,17 +177,16 @@ function keyPressed() {
 
 function mousePressed() {
   if (!gmap) return;
-  // plant new mycelium where you click
-  const b = toSheet(poster.position.x, poster.position.y);
+  // the nearest roots branch toward where you click
+  const b = toSheet(mouseX, mouseY);
   idleFrames = 0;
-  for (let k = 0; k < 3; k++) addTip(b.x, b.y, random(TWO_PI), random(8, 14));
+  for (let k = 0; k < 3; k++) branchToward(b.x, b.y, 6);
 }
 
 function draw() {
   if (!gmap) return; // still loading
 
   updatePeople();
-  checkCrowd();
   // the fastest walker drives the breathing and the trails;
   // where people stand turns the camera, the closest one brings it near
   let v = 0, sumX = 0, closest = 0;
@@ -200,7 +208,7 @@ function draw() {
 
   // smoothed viewer direction moves the camera: left/right turns it,
   // coming close (-1) tilts it and zooms in
-  const vx = people.length ? constrain((sumX / people.length - width / 2) / (width / 2), -1, 1) : 0;
+  const vx = constrain((sumX / people.length - width / 2) / (width / 2), -1, 1);
   const vy = 1 - 2 * closest;
   px = lerp(px, lerp(vx, constrain(driftX, -1, 1), idleBlend), 0.06);
   py = lerp(py, lerp(vy, constrain(driftY, -1, 1), idleBlend), 0.06);
@@ -212,7 +220,6 @@ function draw() {
   fill(...BG, map(mouseSpeed, 0, 30, TRAIL_CALM, TRAIL_FAST, true));
   rect(0, 0, width, height);
 
-  updateRoom();          // the hidden grid flows toward you
   walkGrow();            // people walking by / standing still sprout roots
   growMycelium();        // middle layer
   drawRoots();
@@ -244,16 +251,16 @@ function updateCamera() {
   const life = camLife;
 
   // far things shift with the viewer, near things against: real parallax.
-  // The room only turns left/right, never up/down; the top zooms in.
-  // On top of that the breath: drift in on the in-breath, sway and roll.
-  // reversed: the room turns the same way the cursor / visitor moves
-  const yaw = px * CAM_YAW + life * CAM_BREATH_SWAY * 2 * sway;
-  const pitch = 0;
-  const roll = life * CAM_BREATH_ROLL * sin(camPhase * 0.5 + 1.3);
+  // Only left/right turns the view; up/back only makes the room bigger/smaller.
+  // On top of that the breath: drift in on the in-breath and sway sideways.
+  const yaw = -px * CAM_YAW + life * CAM_BREATH_SWAY * 2 * sway;
+  const pitch = 0;                                 // never tilts up or down
+  const roll = 0;                                  // never rolls, so it stays level
   dolly = life * CAM_BREATH_DOLLY * U * (0.5 + 0.5 * br);
-  zoom = map(-py, -1, 1, ZOOM_TOP, ZOOM_BOTTOM);
-  // reversed: bottom zooms in and goes deeper, top zooms out and gets shallower
-  depth = py > 0 ? lerp(1, DEPTH_TOP, py) : lerp(1, DEPTH_BOTTOM, -py);
+  zoom = map(py, -1, 1, ZOOM_TOP, ZOOM_BOTTOM);
+  // up / near: a long, narrow lens; back / far: a wide lens, deep and spatial
+  focal = map(py, -1, 1, FOCAL_NEAR, FOCAL_FAR);
+  growBoost = map(py, -1, 1, GROW_UP, GROW_BACK);
   cosY = cos(yaw); sinY = sin(yaw);
   cosP = cos(pitch); sinP = sin(pitch);
   cosR = cos(roll); sinR = sin(roll);
@@ -271,12 +278,11 @@ function updateCamera() {
 
 // world point -> screen; result in P (x, y and perspective scale s)
 function project(x, y, z) {
-  if (z < 0) z *= depth;                           // the room stretches deeper or shallower
   const x1 = x * cosY + z * sinY;
   const z1 = -x * sinY + z * cosY;
   const y1 = y * cosP - z1 * sinP;
   const z2 = y * sinP + z1 * cosP;
-  const f = FOCAL * U;
+  const f = focal * U;
   const s = (f / max(f - z2 - dolly, 1)) * zoom;   // dolly: camera moved closer
   const sx = x1 * s, sy = y1 * s;
   P.x = width / 2 + sx * cosR - sy * sinR;           // roll around the view axis
@@ -314,15 +320,29 @@ function startMycelium() {
   spores = [];
   buildGrowthMap();
 
-  // main trunk from the brightest spot at the bottom, plus a few from the sides
-  const bottom = brightest((u) => [bw * lerp(0.3, 0.7, u), bh - 8]);
-  addTip(bottom[0], bottom[1], -HALF_PI, 26);
-  const left = brightest((u) => [8, bh * lerp(0.4, 0.95, u)]);
-  addTip(left[0], left[1], -0.4, 18);
-  const right = brightest((u) => [bw - 8, bh * lerp(0.3, 0.9, u)]);
-  addTip(right[0], right[1], PI + 0.4, 18);
-  const top = brightest((u) => [bw * lerp(0.15, 0.85, u), 8]);
-  addTip(top[0], top[1], HALF_PI, 14);
+  // one point: the first hyphae radiate out of it in all directions,
+  // evenly spaced but not quite regular, some thicker than others
+  ox = M + START_X * width;
+  oy = M + START_Y * height;
+  const turn = random(TWO_PI);
+  for (let k = 0; k < START_HYPHAE; k++) {
+    const a = turn + (k / START_HYPHAE) * TWO_PI + random(-0.25, 0.25);
+    addTip(ox, oy, a, random(5, 9));
+  }
+  anchors.push({ x: ox, y: oy, a: turn, w: 8 });
+}
+
+// a new root, branching off the existing root nearest to (x, y) and heading
+// there: nothing grows out of nowhere, the colony reaches toward it
+function branchToward(x, y, w) {
+  let best = null, bd = Infinity;
+  for (const an of anchors) {
+    const d = (an.x - x) ** 2 + (an.y - y) ** 2;
+    if (d < bd) { bd = d; best = an; }
+  }
+  if (!best) return;
+  const a = atan2(y - best.y, x - best.x) + random(-0.3, 0.3);
+  addTip(best.x, best.y, a, max(1.2, min(w, best.w * 0.9)), false, true);
 }
 
 // the growth map, one value per grid cell (never drawn): either freshly
@@ -353,17 +373,6 @@ function buildGrowthMap() {
 
   // stretch the contrast, then soften so strands can "feel" a vein nearby
   for (let i = 0; i < m.length; i++) m[i] = constrain((m[i] - lo) / max(hi - lo, 0.001), 0, 1);
-  // the grid's lines: bright veins, so roots tend to grow along them
-  const wide = REVEAL_WIDTH * 1.6 * U;
-  for (let cy = 0; cy < rows; cy++) {
-    for (let cx = 0; cx < cols; cx++) {
-      toWorld((cx + 0.5) * CELL, (cy + 0.5) * CELL);
-      gridAt(W.x, W.y, W.z, 0);
-      const line = max(Math.exp(-((GR.across / wide) ** 2)), 0.7 * Math.exp(-((GR.along / wide) ** 2)));
-      const i = cy * cols + cx;
-      m[i] = max(m[i] * 0.75, GRID_PULL * line);
-    }
-  }
   for (let pass = 0; pass < 2; pass++) m = blurMap(m);
   gmap = m;
 }
@@ -434,21 +443,10 @@ function mapAt(x, y) {
   return gmap[cy * cols + cx];
 }
 
-// try points along a line, return the one on the brightest part of the photo
-function brightest(at) {
-  let best = at(0.5), bv = -1;
-  for (let i = 0; i < 40; i++) {
-    const p = at(random());
-    const v = mapAt(p[0], p[1]);
-    if (v > bv) { bv = v; best = p; }
-  }
-  return best;
-}
-
 function addTip(x, y, a, w, feather = false, sprout = false) {
   if (tips.length >= MAX_TIPS) return;
   tips.push({
-    x, y, a, home: a, w, id: nextId++, steps: 0,
+    x, y, a, home: a, w, id: nextId++, steps: 0, grow: random(),
     feather, life: feather ? floor(random(3, 10)) : Infinity, sprout,
   });
 }
@@ -460,7 +458,6 @@ function updatePeople() {
   const now = [];
   const blobs = poster.blobs;
   if (blobs && blobs.length) {
-    // the RealSense sees separate people: one per blob (0..1 -> pixels)
     for (const b of blobs) {
       let x = b.x <= 1.5 ? b.x * width : b.x;
       let y = b.y <= 1.5 ? b.y * height : b.y;
@@ -469,14 +466,7 @@ function updatePeople() {
       now.push({ x, y });
     }
   } else {
-    // one visitor at poster.position: the library fills it with the
-    // RealSense's /position while OSC arrives, and with the mouse otherwise
-    let x = poster.position.x, y = poster.position.y;
-    if (trackerOn()) {
-      if (FLIP_X) x = width - x;
-      if (FLIP_Y) y = height - y;
-    }
-    now.push({ x, y, mouse: !trackerOn() });
+    now.push({ x: poster.position.x, y: poster.position.y });
   }
   for (const p of now) {
     let best = null, bd = (120 * U) ** 2;
@@ -497,30 +487,6 @@ function updatePeople() {
   people = now;
 }
 
-// is the RealSense tracker sending? (it sends /position many times a second;
-// after 2 s of silence the library hands poster.position back to the mouse)
-function trackerOn() {
-  return typeof poster.hasOSCSignal === 'function' && poster.hasOSCSignal(2000);
-}
-
-// a second person walks in: the roots dissolve into spores and fly off,
-// and it all starts again. Only once per visit of two or more.
-function checkCrowd() {
-  const now = millis();
-  if (people.length >= 2) {
-    loneSince = 0;
-    if (!crowdSince) crowdSince = now;
-    if (crowdArmed && !sporing && now - crowdSince > SECOND_HOLD) {
-      releaseSpores();
-      crowdArmed = false;
-    }
-  } else {
-    crowdSince = 0;
-    if (!loneSince) loneSince = now;
-    if (now - loneSince > SECOND_REARM) crowdArmed = true;
-  }
-}
-
 // planting keeps the roots from turning into spores early
 function wake() {
   idleFrames = 0;
@@ -536,7 +502,7 @@ function walkGrow() {
     const pace = constrain(p.speed / WALK_FULL, 0, 1);
     if (random() < WALK_SPROUT * pace * (0.4 + 0.6 * p.close)) {
       const b = toSheet(p.x + random(-WALK_COLUMN, WALK_COLUMN) * U, random(0.05, 0.95) * height);
-      addTip(b.x, b.y, random(TWO_PI), random(2, 5) * (0.6 + 0.8 * p.close), false, true);
+      branchToward(b.x, b.y, random(2, 5) * (0.6 + 0.8 * p.close));
       wake();
     }
 
@@ -544,16 +510,10 @@ function walkGrow() {
     if (p.dwell < DWELL_START) continue;
     const held = p.dwell - DWELL_START;
     const sx = p.ax, sy = EYE_Y * height;
-    // a soft ring that grows while roots sprout, so the visitor sees it working
-    const ring = min(1, held / 3000);
-    noFill();
-    stroke(255, 60 + 120 * ring);
-    strokeWeight(1);
-    circle(sx, sy, (14 + 30 * ring) * U * (1 + 0.08 * sin(millis() * 0.008)));
     if (random() < min(0.6, 0.08 + held / 5000)) {
       const b = toSheet(sx, sy);
       const w = min(DWELL_MAX_W, 2 + held / 500);
-      addTip(b.x + random(-4, 4), b.y + random(-4, 4), random(TWO_PI), w, false, true);
+      branchToward(b.x + random(-4, 4), b.y + random(-4, 4), w);
       wake();
     }
   }
@@ -580,14 +540,16 @@ function growMycelium() {
     totalSteps > (bw * bh) / 30 ||
     segCount > MAX_SEGS * 0.85 ||
     frameCount - startFrame > 60 * 120;
-  if (!full && tips.length < 40 && anchors.length > 0) {
+  // slow at the start of a life, faster and faster with time
+  const ramp = lerp(GROW_START, GROW_END, Math.pow(min(1, (millis() - lifeStart) / (GROW_RAMP * 1000)), GROW_CURVE));
+  if (!full && tips.length < 40 && anchors.length > 0 && random() < ramp / GROW_END) {
     let an = random(anchors);
     for (let k = 0; k < 3; k++) {
       const o = random(anchors);
       if (mapAt(o.x, o.y) > mapAt(an.x, an.y)) an = o;
     }
     const side = random() < 0.5 ? -1 : 1;
-    addTip(an.x, an.y, an.a + side * random(0.6, 1.4), max(1.5, an.w * 0.6));
+    addTip(an.x, an.y, an.a + side * random(BRANCH_MIN, BRANCH_MAX), max(1.5, an.w * 0.6));
   }
 
   for (let i = tips.length - 1; i >= 0; i--) {
@@ -595,10 +557,12 @@ function growMycelium() {
     let lane = null;
     for (const l of lanes) if (abs(t.x - l.x) < l.half) { lane = l; break; }
     const near = lane !== null;
-    // the photo sets the pace: fast on bright veins, slow in the dark.
-    // Near the visitor everything grows fast.
-    const pace = GROW_SPEED * (0.25 + 1.5 * mapAt(t.x, t.y));
-    const steps = near ? 3 : random() < pace ? 1 : 0;
+    // tips grow at a steady pace (no stop-and-go), a little faster on the
+    // photo's bright veins, slower in the dark; near the visitor faster still
+    const pace = GROW_SPEED * ramp * growBoost * (0.6 + 0.8 * mapAt(t.x, t.y)) * (near ? 3 : 1);
+    t.grow += pace;
+    const steps = floor(t.grow);
+    t.grow -= steps;
 
     for (let s = 0; s < steps; s++) {
       if (!growTip(t, near && !t.sprout ? atan2(lane.y - t.y, lane.x - t.x) : null)) {
@@ -622,6 +586,26 @@ function growTip(t, target) {
   const mL = mapAt(t.x + cos(t.a - 0.6) * PROBE, t.y + sin(t.a - 0.6) * PROBE);
   const mR = mapAt(t.x + cos(t.a + 0.6) * PROBE, t.y + sin(t.a + 0.6) * PROBE);
   t.a += (mR - mL) * MAP_STEER;
+
+  // feel for other roots ahead and turn away from them, so the colony fans
+  // out into empty space instead of crowding (hyphae avoid each other)
+  const own = (gx, gy) => {
+    const cx = floor(gx / CELL), cy = floor(gy / CELL);
+    if (cx < 0 || cy < 0 || cx >= cols || cy >= rows) return 0;
+    const o = grid[cy * cols + cx];
+    return o !== 0 && o !== t.id ? 1 : 0;
+  };
+  const FEEL = 10;
+  const oL = own(t.x + cos(t.a - 0.5) * FEEL, t.y + sin(t.a - 0.5) * FEEL);
+  const oR = own(t.x + cos(t.a + 0.5) * FEEL, t.y + sin(t.a + 0.5) * FEEL);
+  t.a += (oL - oR) * AVOID * 0.2;
+
+  // keep heading outward, away from where the colony started
+  if (!t.sprout) {
+    let out = atan2(t.y - oy, t.x - ox) - t.a;
+    out = atan2(sin(out), cos(out));
+    t.a += out * RADIAL;
+  }
 
   // lean toward the visitor
   if (target !== null) {
@@ -660,11 +644,12 @@ function growTip(t, target) {
   const here = mapAt(t.x, t.y);
   if (t.steps > 20 && here < 0.12 && random() < 0.04) return false;
 
-  // branch, more often on bright veins
-  if (t.w > 1.1 && t.steps > 4 && random() < 0.04 + 0.08 * here) {
+  // branch behind the tip, more often on bright veins; the branch is thinner
+  // than its parent and leaves at 30–65°
+  if (t.w > 1.1 && t.steps > 6 && random() < 0.03 + 0.06 * here) {
     const side = random() < 0.5 ? -1 : 1;
-    addTip(t.x, t.y, t.a + side * random(0.35, 0.8), t.w * 0.7, false, t.sprout);
-    t.w *= 0.9;
+    addTip(t.x, t.y, t.a + side * random(BRANCH_MIN, BRANCH_MAX), t.w * 0.7, false, t.sprout);
+    t.w *= 0.93;
   }
 
   // thin ends grow feathery side shoots, like frost
@@ -701,9 +686,17 @@ function toWorld(x, y) {
   const rMin = f / (f + ROOM_DEPTH * U);            // the far end of the corridor
   // how far out the point is, 1 = at the screen's edge (rectangular, like the room)
   const r = max(abs(fx) / (width / 2), abs(fy) / (height / 2), rMin);
-  W.x = (fx / r) * ROOT_INSET;
-  W.y = (fy / r) * ROOT_INSET;
-  W.z = f * (1 - 1 / r);                            // the wall appears at size r at this depth
+  if (r <= R_RIM) {
+    W.x = (fx / r) * ROOT_INSET;
+    W.y = (fy / r) * ROOT_INSET;
+    W.z = f * (1 - 1 / r);                          // the wall appears at size r at this depth
+  } else {
+    // past the corridor's mouth the roots spread out flat, like a rim, all
+    // the way past the screen's border (instead of coming ever closer to you)
+    W.x = (fx / R_RIM) * ROOT_INSET;
+    W.y = (fy / R_RIM) * ROOT_INSET;
+    W.z = f * (1 - 1 / R_RIM);
+  }
 }
 
 // store one root segment in 3D; returns false when the store is full
@@ -715,16 +708,25 @@ function drawSegment(x0, y0, x1, y1, w) {
   toWorld(x1, y1);
   segs[i + 3] = W.x; segs[i + 4] = W.y; segs[i + 5] = W.z;
   segs[i + 6] = w;
+  segBorn[segCount] = millis();
   segCount++;
   return true;
 }
 
-// draw every root segment in perspective. Segments are grouped by line width
-// and depth shade, so the whole network costs only a few stroke calls.
+// draw every root as a cloud of dots in perspective. The dots of each piece
+// sit at fixed random spots along and across it (the same every frame, so
+// they don't flicker); thick roots get more dots, scattered wider. Dots are
+// grouped by brightness and size, so the whole cloud costs only a few fills.
+function hash(n) {
+  const v = Math.sin(n * 12.9898) * 43758.5453;
+  return v - Math.floor(v);
+}
+
 function drawRoots() {
   const ctx = drawingContext;
   const paths = new Map();
   const wave = ROOT_BREATH * U;
+  const now = millis();
 
   for (let k = 0; k < segCount; k++) {
     const i = k * 7;
@@ -734,44 +736,52 @@ function drawRoots() {
     project(segs[i], segs[i + 1], z0);
     const x0 = P.x, y0 = P.y, s0 = P.s;
     project(segs[i + 3], segs[i + 4], z1);
+    const x1 = P.x, y1 = P.y, sm = (s0 + P.s) * 0.5;
 
-    const w = segs[i + 6] * (s0 + P.s) * 0.5;      // near roots look thicker
-    const wi = min(24, round(w * 2));               // width in half pixels
-    const near = (s0 + P.s) * 0.5 / zoom;           // 1 = at the screen, small = deep in the corridor
-    const shade = near < 0.35 ? 0 : near < 0.7 ? 1 : 2; // far, middle, near
-    // on a grid line it lights up: that is how the grid shows
-    gridAt((segs[i] + segs[i + 3]) / 2, (segs[i + 1] + segs[i + 4]) / 2, (z0 + z1) / 2, roomScroll);
-    const lw = REVEAL_WIDTH * U, pw = PULSE_WIDTH * U;
-    // the moving rings get a soft, wide edge, so the light glides along the roots
-    let lit = max(Math.exp(-((GR.across / lw) ** 2)), Math.exp(-((GR.along / pw) ** 2)));
-    if (GR.even) lit = max(lit, roomCheck * REVEAL_CHECK);
-    const glow = min(GLOW_STEPS, round(lit * GLOW_STEPS)); // 0 dim .. GLOW_STEPS on a line
-    const key = glow * 1000 + shade * 100 + wi;
+    // old thick roots slowly swell into cords; thin hyphae barely change
+    const age = min(1, (now - segBorn[k]) / (CORD_TIME * 1000));
+    const cord = 1 + CORD_THICKEN * age * min(1, segs[i + 6] / 6);
+    const w = segs[i + 6] * cord * sm * ROOT_THICK;  // near roots look thicker
+    const near = sm / zoom;                         // 1 = at the screen, small = deep in the corridor
+    // a smooth gradient into the dark: evenly spaced in brightness, not in depth
+    const shade = round(Math.pow(constrain(near, 0, 1), HALL_FADE) * (HALL_STEPS - 1)); // 0 dark .. bright
+    const size = max(0.5, POINT_SIZE * Math.sqrt(sm)); // near dots a little bigger
+    const si = min(99, round(size * 4));            // size in quarter pixels
+    const key = shade * 100 + si;
 
     let path = paths.get(key);
     if (!path) { path = new Path2D(); paths.set(key, path); }
-    path.moveTo(x0, y0);
-    path.lineTo(P.x, P.y);
+    // across the root, on screen
+    const dx = x1 - x0, dy = y1 - y0;
+    const len = Math.hypot(dx, dy) || 1;
+    const nx = -dy / len, ny = dx / len;
+    const n = constrain(round(w * POINT_DENSITY), 1, POINT_MAX);
+    const half = size / 2;
+    for (let j = 0; j < n; j++) {
+      const seed = k * 17 + j * 5;
+      const u = hash(seed);
+      // denser near the middle of the root, thinning out to the sides
+      const v = (hash(seed + 1) + hash(seed + 2) - 1) * w * POINT_SPREAD;
+      path.rect(x0 + dx * u + nx * v - half, y0 + dy * u + ny * v - half, size, size);
+    }
   }
 
   ctx.save();
   ctx.globalAlpha = rootAlpha;
-  ctx.lineCap = 'round';
   for (const [key, path] of paths) {
-    const glow = floor(key / 1000), shade = floor(key / 100) % 10, wi = key % 100;
-    // far roots dimmer, near roots pure white; between the grid lines dim
-    const g = round([150, 205, 255][shade] * lerp(REVEAL_DIM, 1, glow / GLOW_STEPS));
-    ctx.strokeStyle = `rgb(${g},${g},${g})`;
-    ctx.lineWidth = max(0.4, wi / 2);
-    ctx.stroke(path);
+    const shade = floor(key / 100), si = key % 100;
+    const g = round(lerp(HALL_END, 255, shade / (HALL_STEPS - 1))); // deep in the hall dark, near dots pure white
+    ctx.fillStyle = `rgb(${g},${g},${g})`;
+    ctx.fill(path);
   }
 
   // the growing front glows a little brighter
-  ctx.fillStyle = '#fff';
   for (const t of tips) {
     toWorld(t.x, t.y);
     project(W.x, W.y, W.z + wave * sin(breathPhase * 0.7 + W.y * 0.01));
-    const r = (t.feather ? 0.8 : 1 + t.w * 0.25) * P.s;
+    const tg = hallShade(constrain(P.s / zoom, 0, 1));  // dark at the end of the hall too
+    ctx.fillStyle = `rgb(${tg},${tg},${tg})`;
+    const r = (t.feather ? 0.6 : 0.8 + t.w * 0.15) * POINT_SIZE * Math.sqrt(P.s); // a slightly bigger dot
     ctx.beginPath();
     ctx.arc(P.x, P.y, r, 0, TWO_PI);
     ctx.fill();
@@ -779,41 +789,9 @@ function drawRoots() {
   ctx.restore();
 }
 
-// ─────────────────────────────────────────────
-// ROOM — an endless corridor, never drawn. Its cross-section is the poster's
-// rectangle, cut into tiles; rings of tiles run deep into the distance and
-// flow slowly toward the viewer. Only the roots show where its lines are.
-// ─────────────────────────────────────────────
-
-function updateRoom() {
-  // flow toward the viewer; movement speeds it up and wakes the checkerboard
-  roomScroll += (ROOM_FLOW + mouseSpeed * ROOM_FLOW_MOVE) * U;
-  roomCheck = lerp(roomCheck, constrain(mouseSpeed / ROOM_CHECK_WAKE, 0, 1), 0.04);
-}
-
-// how far a point on the walls is from the room's grid lines (into GR):
-// across = to the nearest line running down the corridor,
-// along = to the nearest ring (the rings flow toward you by `scroll`),
-// even = whether it lies on a checkerboard tile
-const GR = { across: 0, along: 0, even: false };
-function gridAt(x, y, z, scroll) {
-  const step = ROOM_CELL * U;
-  const RX = width / 2, RY = height / 2;
-  const ax = x / ROOT_INSET, ay = y / ROOT_INSET;
-  // on the floor/ceiling the lines run at fixed x, on the side walls at fixed y
-  let pos, cell;
-  if (abs(ay) / RY > abs(ax) / RX) {
-    cell = (2 * RX) / max(2, round((2 * RX) / step));
-    pos = ax + RX;
-  } else {
-    cell = (2 * RY) / max(2, round((2 * RY) / step));
-    pos = ay + RY;
-  }
-  const along = 260 * U - z + scroll;               // rings sit at whole steps of this
-  const off = (v, c) => abs((((v + c / 2) % c) + c) % c - c / 2);
-  GR.across = off(pos, cell);
-  GR.along = off(along, step);
-  GR.even = ((floor(pos / cell) + floor(along / step)) & 1) === 0;
+// brightness of a root by how near it is (0 = end of the hall, 1 = at the screen)
+function hallShade(near) {
+  return round(lerp(HALL_END, 255, Math.pow(near, HALL_FADE)));
 }
 
 // ─────────────────────────────────────────────
