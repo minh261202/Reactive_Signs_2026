@@ -148,6 +148,17 @@
         label: "posterLabel",
         basePath: "Teams/",
       });
+
+      // S: transparent screenshot of the poster that is showing (the keys go to
+      // this page, not to the poster inside it, so pass S on to the poster)
+      document.addEventListener("keydown", function (event) {
+        if (event.key !== "s" || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
+        const poster = document.getElementById("poster").contentWindow;
+        if (poster && typeof poster.saveTransparent === "function") {
+          event.preventDefault();
+          poster.saveTransparent();
+        }
+      });
     </script>
   </body>
 </html>
