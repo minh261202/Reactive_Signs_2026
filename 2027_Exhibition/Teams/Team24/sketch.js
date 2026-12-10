@@ -2495,3 +2495,9 @@ function bpWrap(k) {
 // SILAS
 // REACTIVE SIGNS 2026
 // ============================================================
+
+function keyPressed() {
+if (key === 's' || key === 'S') {
+  saveCanvas('sketch_' + Date.now(), 'png');
+}
+}

@@ -940,3 +940,8 @@ function drawMushroom(t) {
   );
 
 }
+function keyPressed() {
+if (key === 's' || key === 'S') {
+  saveCanvas('sketch_' + Date.now(), 'png');
+}
+}

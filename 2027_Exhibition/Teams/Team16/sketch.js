@@ -1050,3 +1050,9 @@ function bpEase(t) {
 
 }
 // Silas
+
+function keyPressed() {
+if (key === 's' || key === 'S') {
+  saveCanvas('sketch_' + Date.now(), 'png');
+}
+}

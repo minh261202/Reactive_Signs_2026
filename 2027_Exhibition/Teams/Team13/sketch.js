@@ -1262,3 +1262,9 @@ function ctEase(t) {
   return t * t * (3 - 2 * t);
 
 }
+
+function keyPressed() {
+if (key === 's' || key === 'S') {
+  saveCanvas('sketch_' + Date.now(), 'png');
+}
+}
